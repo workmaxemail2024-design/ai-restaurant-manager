@@ -132,4 +132,5 @@
 
 ## Report email export
 - [x] Export → Email report on every Reports tab (preview + explicit send)
-- [ ] Real delivery — blocked: Resend connection + verified sending domain + REPORT_EMAIL_FROM secret
+- [x] Resend connected; restricted test sender remains until a verified domain + REPORT_EMAIL_FROM are configured
+- [x] Void email: inline two-location case blocks, location snapshots and multi-year monthly context; 216 tests + desktop/mobile fixtures passed, function deployed without sending; signed-in live preview remains blocked by external auth

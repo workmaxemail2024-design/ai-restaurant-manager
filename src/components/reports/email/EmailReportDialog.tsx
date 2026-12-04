@@ -120,7 +120,7 @@ export function EmailReportDialog({ open, onOpenChange, reportType, source, rest
             <dl className="grid grid-cols-[auto_1fr] gap-x-3 gap-y-1 text-sm">
               <dt className="text-muted-foreground">Subject</dt><dd className="break-words">{preview.subject}</dd>
               <dt className="text-muted-foreground">To</dt><dd className="break-words">{preview.recipients.join(", ")} <span className="text-muted-foreground">(sent individually)</span></dd>
-              <dt className="text-muted-foreground">Attachments</dt><dd>{preview.attachments.length ? preview.attachments.map((a) => `${a.filename} (${Math.ceil(a.bytes / 1024)} KB)`).join(", ") : "None"}</dd>
+              <dt className="text-muted-foreground">Attachments</dt><dd>{reportType === "voids" ? "None — every case, item and till-history line is included inline." : preview.attachments.length ? preview.attachments.map((a) => `${a.filename} (${Math.ceil(a.bytes / 1024)} KB)`).join(", ") : "None"}</dd>
             </dl>
             <div className="flex gap-2" role="group" aria-label="Preview format">
               <Button size="sm" className="h-9" variant={view === "html" ? "default" : "outline"} onClick={() => setView("html")}>Email view</Button>

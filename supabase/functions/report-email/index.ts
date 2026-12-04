@@ -75,20 +75,36 @@ Deno.serve(async (req) => {
       const range = body.range as { start?: string; end?: string } | null;
       if (range !== null && (!range || !DATE.test(range.start ?? "") || !DATE.test(range.end ?? "") || range.start! > range.end!)) return json({ error: "Invalid date range" }, 400);
       const ids = scopeLocs.map((l) => l.id);
-      const events: VoidEventRow[] = [];
-      if (ids.length) {
+      const today = new Date().toISOString().slice(0, 10);
+      const loadEvents = async (dates: { start: string; end: string } | null): Promise<VoidEventRow[]> => {
+        const rows: VoidEventRow[] = [];
+        if (!ids.length) return rows;
         for (let offset = 0; ; offset += 1000) {
           let q = db.from("pos_exception_events").select("id,location_id,trading_date,source_time_text,source_operator,original_amount,removed_item_count,source_event_key")
             .eq("restaurant_id", restaurantId).eq("event_code", "VOID").in("location_id", ids).order("trading_date").order("id").range(offset, offset + 999);
-          if (range) q = q.gte("trading_date", range.start!).lte("trading_date", range.end!);
-          const r = await q; if (r.error) return json({ error: "Could not load voids", details: r.error.message }, 500);
-          events.push(...r.data.map((e) => ({ ...e, review_status: null, resolution: null, last_note: null, order: null })));
+          if (dates) q = q.gte("trading_date", dates.start).lte("trading_date", dates.end);
+          const r = await q; if (r.error) throw new Error(`Could not load voids: ${r.error.message}`);
+          rows.push(...r.data.map((e) => ({ ...e, review_status: null, resolution: null, last_note: null, order: null })));
           if (r.data.length < 1000) break;
         }
-      }
-      const byKey = new Map(events.map((e) => [e.source_event_key, e]));
-      for (let i = 0; i < events.length; i += 200) {
-        const chunk = events.slice(i, i + 200);
+        return rows;
+      };
+      const selectedBase = await loadEvents(range ? { start: range.start!, end: range.end! } : null);
+      const selectedYears = range
+        ? Array.from({ length: Number(range.end!.slice(0, 4)) - Number(range.start!.slice(0, 4)) + 1 }, (_, i) => Number(range.start!.slice(0, 4)) + i)
+        : [...new Set(selectedBase.map((e) => Number(e.trading_date.slice(0, 4))))].sort((a, b) => a - b);
+      const firstYear = selectedYears[0]; const lastYear = selectedYears[selectedYears.length - 1];
+      const contextRange = firstYear == null ? null : {
+        start: `${firstYear}-01-01`,
+        end: lastYear < Number(today.slice(0, 4)) ? `${lastYear}-12-31` : today,
+      };
+      const usableContextRange = contextRange && contextRange.start <= contextRange.end ? contextRange : null;
+      const contextBase = range ? await loadEvents(usableContextRange) : selectedBase;
+      const combined = new Map([...contextBase, ...selectedBase].map((e) => [e.id, e]));
+      const hydrated = [...combined.values()];
+      const byKey = new Map(hydrated.map((e) => [`${e.location_id}|${e.source_event_key}`, e]));
+      for (let i = 0; i < hydrated.length; i += 200) {
+        const chunk = hydrated.slice(i, i + 200);
         const rv = await db.from("pos_exception_reviews").select("event_id,review_status,resolution,last_note,reviewed_by,reviewed_at").in("event_id", chunk.map((e) => e.id));
         if (rv.error) return json({ error: "Could not load void reviews", details: rv.error.message }, 500);
         const reviewerIds = [...new Set(rv.data.map((x) => x.reviewed_by).filter(Boolean))] as string[];
@@ -100,36 +116,42 @@ Deno.serve(async (req) => {
         const m = new Map(rv.data.map((x) => [x.event_id, x]));
         chunk.forEach((e) => { const x = m.get(e.id); if (x) { e.review_status = x.review_status; e.resolution = x.resolution; e.last_note = x.last_note; e.reviewed_at = x.reviewed_at;
           e.reviewer = x.reviewed_by ? (names.get(x.reviewed_by) || "Reviewer name unavailable") : null; } });
-        const h = await db.from("pos_void_order_history").select("void_order_id,source_event_key").eq("restaurant_id", restaurantId).in("location_id", ids).in("source_event_key", chunk.map((e) => e.source_event_key));
+        const h = await db.from("pos_void_order_history").select("location_id,void_order_id,source_event_key").eq("restaurant_id", restaurantId).in("location_id", ids).in("source_event_key", chunk.map((e) => e.source_event_key));
         if (h.error) return json({ error: "Could not load void details", details: h.error.message }, 500);
         const orderIds = [...new Set(h.data.map((x) => x.void_order_id))];
         if (!orderIds.length) continue;
         const o = await db.from("pos_void_orders")
           .select("id,location_id,order_number,sale_date_text,sale_time_text,order_operator,void_operator,void_date_text,void_time_text,recorded_void_value_not_loss,void_reason,void_category,pos_void_order_items(line_index,product_id,description,quantity,unit_price,line_value_not_loss),pos_void_order_history(event_index,code,date_text,time_text,operator,recorded_value)")
-          .eq("restaurant_id", restaurantId).in("id", orderIds);
+          .eq("restaurant_id", restaurantId).in("location_id", ids).in("id", orderIds);
         if (o.error) return json({ error: "Could not load void details", details: o.error.message }, 500);
         const orders = new Map(o.data.map((x) => [x.id, x]));
-        h.data.forEach((x) => { const e = byKey.get(x.source_event_key); const ord = orders.get(x.void_order_id);
+        h.data.forEach((x) => { const e = byKey.get(`${x.location_id}|${x.source_event_key}`); const ord = orders.get(x.void_order_id);
           if (e && ord && ord.location_id === e.location_id) e.order = { ...ord, items: ord.pos_void_order_items ?? [], history: ord.pos_void_order_history ?? [] }; });
       }
+      const loadJournalDays = async (dates: { start: string; end: string } | null) => {
+        const latest = new Map<string, string | null>();
+        if (!ids.length || !dates) return [] as { location_id: string; trading_date: string; journal_coverage: string | null }[];
+        for (let offset = 0; ; offset += 1000) {
+          const s = await db.from("pos_captiva_daily_sources").select("location_id,trading_date,journal_coverage,observed_at").eq("restaurant_id", restaurantId).in("location_id", ids)
+            .gte("trading_date", dates.start).lte("trading_date", dates.end).order("observed_at", { ascending: false }).order("id").range(offset, offset + 999);
+          if (s.error) throw new Error(`Could not load journal coverage: ${s.error.message}`);
+          s.data.forEach((x) => { const k = `${x.location_id}|${x.trading_date}`; if (!latest.has(k)) latest.set(k, x.journal_coverage); });
+          if (s.data.length < 1000) break;
+        }
+        return [...latest.entries()].map(([key, journal_coverage]) => { const [location_id, trading_date] = key.split("|"); return { location_id, trading_date, journal_coverage }; });
+      };
+      const journalDays = await loadJournalDays(usableContextRange);
+      const events = selectedBase.map((e) => combined.get(e.id)!);
+      const contextEvents = range ? contextBase.map((e) => combined.get(e.id)!) : events;
       let coverage: { completeDays: number; expectedDays: number } | null = null;
       if (range) {
-        const today = new Date().toISOString().slice(0, 10);
         const days = daysBetween(range.start!, range.end! < today ? range.end! : today);
-        const latest = new Map<string, string>();
-        if (ids.length && days.length) {
-          for (let offset = 0; ; offset += 1000) {
-            const s = await db.from("pos_captiva_daily_sources").select("location_id,trading_date,journal_coverage,observed_at").eq("restaurant_id", restaurantId).in("location_id", ids)
-              .gte("trading_date", days[0]).lte("trading_date", days[days.length - 1]).order("observed_at", { ascending: false }).order("location_id").order("trading_date").range(offset, offset + 999);
-            if (s.error) return json({ error: "Could not load journal coverage", details: s.error.message }, 500);
-            s.data.forEach((x) => { const k = `${x.location_id}|${x.trading_date}`; if (!latest.has(k)) latest.set(k, x.journal_coverage); });
-            if (s.data.length < 1000) break;
-          }
-        }
-        coverage = { expectedDays: days.length * ids.length, completeDays: [...latest.values()].filter((v) => v === "complete").length };
+        const selectedDays = journalDays.filter((d) => d.trading_date >= range.start! && d.trading_date <= range.end!);
+        coverage = { expectedDays: days.length * ids.length, completeDays: selectedDays.filter((d) => d.journal_coverage === "complete").length };
       }
       const periodLabel = range ? (range.start === range.end ? ordinalDate(range.start!) : `${ordinalDate(range.start!)} – ${ordinalDate(range.end!)}`) : "All recorded dates";
-      snapshot = buildVoidsSnapshot({ events, locationNames: new Map(scopeLocs.map((l) => [l.id, l.name])), periodLabel, coverage });
+      const orderedLocations = [...scopeLocs].sort((a, b) => a.name.localeCompare(b.name));
+      snapshot = buildVoidsSnapshot({ events, contextEvents, contextYears: selectedYears, journalDays, today, locationNames: new Map(orderedLocations.map((l) => [l.id, l.name])), periodLabel, coverage });
     } else {
       const v = validateSnapshot(body.snapshot);
       if (!v.ok) return json({ error: v.error }, 400);

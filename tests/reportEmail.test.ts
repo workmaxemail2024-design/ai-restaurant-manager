@@ -32,12 +32,15 @@ describe("voids report", () => {
   test("counts every void including resolved, unresolved separately", () => {
     expect(snap.headline[0].value).toBe("3");
     expect(snap.headline[1].value).toBe("2");
-    expect(snap.sections[0].rows).toHaveLength(3);
+    expect(snap.voidReport?.locations[0].dates.flatMap((d) => d.events)).toHaveLength(3);
+    expect(snap.sections).toEqual([]);
   });
   test("value sums known amounts only; unknown amount is not €0", () => {
     expect(snap.headline[2].value).toBe("€20.00");
     expect(snap.notes.join(" ")).toContain("1 void has no recorded amount");
-    expect(snap.sections[0].rows.find((r) => r[9] === "Under review")![7]).toBe("Unknown");
+    const rendered = renderReportEmail(snap, meta);
+    expect(rendered.text).toContain("Unknown amount");
+    expect(rendered.text).toContain("1 without an amount excluded");
   });
   test("partial journal coverage is flagged", () => {
     expect(snap.headline.find((h) => h.label === "Journal coverage")!.value).toBe("20/30 days");
@@ -76,7 +79,7 @@ describe("rendering", () => {
 
 describe("delivery (mocked provider — no real email)", () => {
   const cfg = { gatewayUrl: "https://gw.test/resend", lovableApiKey: "lk", resendApiKey: "rk", from: "Reports <r@d.test>" };
-  const email = renderReportEmail({ reportType: "voids", periodLabel: "p", headline: [], notes: [], sections: [] }, meta);
+  const email = renderReportEmail(buildVoidsSnapshot({ events: [], locationNames: new Map([["L1", "Rudys Bl"]]), periodLabel: "p", coverage: null }), meta);
   test("one message per recipient with a stable idempotency key", async () => {
     const calls: { headers: Record<string, string>; body: { to: string[] } }[] = [];
     const f = (async (_u: string, init: RequestInit) => { calls.push({ headers: init.headers as Record<string, string>, body: JSON.parse(String(init.body)) }); return new Response(JSON.stringify({ id: "msg_1" }), { status: 200 }); }) as unknown as typeof fetch;
@@ -154,13 +157,15 @@ describe("void register detail (real Captiva row shape)", () => {
     expect(x.voidRecordedBy).toBe("Till 1 shared");
     expect(x.orderNumber).toBe("Order journal unavailable");
   });
-  test("email includes item and full till-history appendices in order", () => {
+  test("email keeps every item and till-history line under its matching case", () => {
     const snap = buildVoidsSnapshot({ events: [ev({ order: order({}) })], locationNames: new Map([["L1", "Rudys Bl"]]), periodLabel: "p", coverage: null });
-    expect(snap.sections.map((s) => s.title)).toEqual(["Every recorded void", "Items on voided orders", "Till history of voided orders"]);
-    expect(snap.sections[0].columns).toContain("Order opened by (till login)");
-    expect(snap.sections[0].columns).toContain("Void recorded by (till login)");
-    expect(snap.sections[1].rows.map((r) => r[3])).toEqual(["Burger", "Coke"]);
-    expect(snap.sections[2].rows.map((r) => [r[2], r[3], r[4]])).toEqual([["12/Nov/2026 18:43:09", "SALE", "Anastasia Floor"], ["12 Nov 2026 18:52:25", "VOID", "Michaella Floor"]]);
+    const rendered = renderReportEmail(snap, meta);
+    expect(rendered.html).toContain("Order opened by (till login):");
+    expect(rendered.html).toContain("Void recorded by (till login):");
+    expect(rendered.html.indexOf("Burger")).toBeLessThan(rendered.html.indexOf("Coke"));
+    expect(rendered.text.indexOf("12/Nov/2026 18:43:09 · SALE · Till login: Anastasia Floor")).toBeLessThan(rendered.text.indexOf("12 Nov 2026 18:52:25 · VOID · Till login: Michaella Floor"));
+    expect(rendered.html).not.toContain("<th");
+    expect(rendered.attachments).toEqual([]);
     expect(snap.headline.find((h) => h.label === "Voided by a different login")!.value).toBe("1");
     expect(validateSnapshot(snap).ok).toBe(true);
   });
