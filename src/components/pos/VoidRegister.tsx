@@ -1,4 +1,5 @@
 import { useMemo, useState } from "react";
+import { useReportEmailSource } from "@/components/reports/email/ReportEmailContext";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { usePersistentState } from "@/hooks/usePersistentState";
 import { formatOrdinalDate, formatOrdinalRange, monthLabel } from "@/lib/ordinalDate";
@@ -170,6 +171,8 @@ export function VoidRegister() {
     }
   });
 
+  const emailRange = period==="all" ? null : period==="range" ? { start:startDate, end:endDate } : { start:monthStart, end:monthEnd };
+  useReportEmailSource("voids", { kind:"voids", range: emailRange, periodLabel: emailRange ? formatOrdinalRange(emailRange.start, emailRange.end) : "All recorded dates" });
   if(!allowed) return <p>POS viewing permission is required to see void records.</p>;
   const today=todayIso();
   const dayInfo=(date:string)=>{

@@ -14,6 +14,8 @@ import { useDateRange } from "@/contexts/DateRangeContext";
 import { formatCurrency } from "@/lib/currency";
 import { format, parseISO } from "date-fns";
 import { cn } from "@/lib/utils";
+import { useReportEmailSource } from "@/components/reports/email/ReportEmailContext";
+import { formatOrdinalRange } from "@/lib/ordinalDate";
 
 const AVG_HOURLY_RATE = 12.5;
 
@@ -196,6 +198,34 @@ export function ReconciliationReport() {
   }, [rows]);
 
   const profitPct = totals.revenue > 0 ? (totals.profit / totals.revenue) * 100 : 0;
+
+  const missingDays = rows.filter((r) => r.missing.length > 0).length;
+  useReportEmailSource("reconciliation", {
+    kind: "snapshot",
+    notReadyReason: "Reconciliation is still loading.",
+    snapshot: isLoading ? null : {
+      reportType: "reconciliation",
+      periodLabel: formatOrdinalRange(startDate, endDate),
+      headline: [
+        { label: "Revenue", value: formatCurrency(totals.revenue), note: `${rows.length} day${rows.length === 1 ? "" : "s"} in range` },
+        { label: "COGS", value: formatCurrency(totals.cogs), note: totals.anyCogsPartial ? "Partial — some days estimated at 30% of revenue" : "From recipe costing" },
+        { label: "Labour", value: formatCurrency(totals.labour) },
+        { label: "Day expenses", value: formatCurrency(totals.expenses) },
+        { label: "Overheads", value: formatCurrency(totals.overheads), note: "Recurring, spread evenly per day" },
+        { label: "Operating profit", value: formatCurrency(totals.profit), tone: totals.profit >= 0 ? "good" : "bad", note: `${profitPct.toFixed(1)}% of revenue${totals.anyCogsPartial ? " · Estimate" : ""}` },
+      ],
+      notes: [
+        "Operating profit = revenue − COGS − labour − day expenses − overheads.",
+        ...(totals.anyCogsPartial ? ["COGS is partial: days without posted product detail use an estimated 30% of revenue."] : []),
+        ...(missingDays ? [`${missingDays} day${missingDays === 1 ? " has" : "s have"} missing entries (listed per day below); their figures are incomplete.`] : []),
+      ],
+      sections: [{
+        title: "Daily breakdown", columns: ["Day", "Revenue", "COGS", "Labour", "Expenses", "Overheads", "Profit", "Notes"],
+        rows: rows.map((r) => [r.label, formatCurrency(r.revenue), `${formatCurrency(r.cogs)}${r.cogsPartial ? " (est.)" : ""}`, formatCurrency(r.labourCost), formatCurrency(r.expenses), formatCurrency(r.overheadCost), formatCurrency(r.profit),
+          [...r.overrides, ...(r.missing.length ? [`Missing: ${r.missing.join(", ")}`] : [])].join("; ")]),
+      }],
+    },
+  });
 
   if (isLoading) {
     return <div className="text-sm text-muted-foreground">Loading reconciliation…</div>;

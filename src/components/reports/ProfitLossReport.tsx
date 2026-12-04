@@ -7,6 +7,7 @@ import { Button } from "@/components/ui/button";
 import { formatCurrency } from "@/lib/currency";
 import { Loader2, TrendingUp, TrendingDown, AlertTriangle } from "lucide-react";
 import { cn } from "@/lib/utils";
+import { useReportEmailSource } from "@/components/reports/email/ReportEmailContext";
 
 export function ProfitLossReport() {
   const { currentRestaurant } = useRestaurant();
@@ -45,6 +46,45 @@ export function ProfitLossReport() {
 
   const avgGrossMargin = totals.revenue > 0 ? (totals.grossProfit / totals.revenue) * 100 : 0;
   const avgNetMargin = totals.revenue > 0 ? (totals.netProfit / totals.revenue) * 100 : 0;
+
+  const fmtReceived = (key?: string) => {
+    if (received.isError) return "Unavailable";
+    const r = key ? receivedByMonth.get(key) : undefined;
+    return !r || r.gross == null ? "Not received" : `${formatCurrency(r.gross)} (${r.coveredDays}/${r.expectedDays} days${r.partial ? ", partial" : ""})`;
+  };
+  useReportEmailSource("pnl", {
+    kind: "snapshot",
+    notReadyReason: isError ? "Profit & Loss could not be loaded, so there is nothing reliable to send." : "Profit & Loss is still loading.",
+    snapshot: isLoading || isError || received.isLoading ? null : {
+      reportType: "pnl",
+      periodLabel: rangeLabel,
+      headline: [
+        { label: "Captiva gross received", value: received.isError ? "Unavailable" : receivedTotal == null ? "Not received" : formatCurrency(receivedTotal), note: `Official till takings · ${receivedCovered}/${receivedExpected} restaurant-days${receivedCovered < receivedExpected ? " · partial" : ""} · not posted to P&L` },
+        { label: "Posted P&L revenue", value: hasPosted ? formatCurrency(totals.revenue) : "No revenue posted", note: `Applied sales, gross incl. VAT · ${postedMonths}/${pnlData.length} months with posted sales` },
+        { label: "Gross profit (posted)", value: hasPosted ? formatCurrency(totals.grossProfit) : "—", note: hasPosted ? `${pct(avgGrossMargin)} margin on posted revenue${estimateMonths.length ? " · Estimate" : ""}` : "No revenue posted" },
+        { label: "Recorded expenses", value: formatCurrency(totals.foodCost + totals.labourCost + totals.overheads), note: "Food + Labour + Overheads" },
+        { label: "Operating profit (posted)", value: hasPosted ? formatCurrency(totals.netProfit) : "—", tone: !hasPosted ? undefined : totals.netProfit >= 0 ? "good" : "bad", note: hasPosted ? `${pct(avgNetMargin)} margin on posted revenue · before daily expenses${estimateMonths.length ? " · Estimate" : ""}` : "No revenue posted — profit not shown" },
+      ],
+      notes: [
+        "Captiva gross received is the official till total, shown for comparison only — it is never added to posted revenue.",
+        "Operating profit = posted revenue − food cost − labour − overheads; ad-hoc daily expenses are not deducted here.",
+        ...(estimateMonths.length ? [`Estimate — profit is not complete for ${estimateMonths.map((m) => m.month).join(", ")}: ${[...new Set(estimateMonths.flatMap((m) => m.estimateReasons ?? []))].join("; ")}.`] : []),
+      ],
+      sections: [{
+        title: "Monthly Profit & Loss", description: `${rangeLabel}, by month.`,
+        columns: ["Month", "Captiva gross received", "Posted revenue", "Food cost", "Labour", "Overheads", "Gross profit", "Operating profit", "Margin"],
+        rows: pnlData.map((row) => {
+          const known = row.revenueKnown !== false;
+          return [row.month, fmtReceived(row.monthKey), known ? formatCurrency(row.revenue) : "No revenue posted",
+            `${formatCurrency(row.foodCost)}${(row.uncostedDishCount ?? 0) > 0 ? ` + ${row.uncostedDishCount} uncosted (unknown)` : ""}`,
+            `${formatCurrency(row.labourCost)}${(row.missingPayRateStaff ?? 0) > 0 ? ` (${row.missingPayRateStaff} staff missing pay rate)` : ""}`,
+            formatCurrency(row.overheads), known ? formatCurrency(row.grossProfit) : "—",
+            known ? `${formatCurrency(row.netProfit)}${(row.estimateReasons?.length ?? 0) > 0 ? " (Estimate)" : ""}` : "—",
+            known ? `${row.netMargin.toFixed(1)}%` : "—"];
+        }),
+      }],
+    },
+  });
 
   if (isLoading) {
     return (

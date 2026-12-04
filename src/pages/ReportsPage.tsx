@@ -9,6 +9,9 @@ import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
+import { ReportEmailProvider, type ReportEmailSource } from "@/components/reports/email/ReportEmailContext";
+import { ReportExportMenu } from "@/components/reports/email/ReportExportMenu";
+import { buildPeriodDailySnapshot, buildPeriodMonthlySnapshot } from "@/lib/reportEmailSnapshots";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible";
@@ -1595,9 +1598,21 @@ export default function ReportsPage() {
     </div>
   ), [ledgerEntries, editLedgerEntries, upsertLedger, isSaving, avgHourlyRate, focusedDate, setDayCardRef, bookingDaysSet, attendanceMap, shiftsMap, dailyCostMap, selectedLocationId]);
 
+  const dailyEmailSource: ReportEmailSource = reportView === "monthly"
+    ? { kind: "snapshot", notReadyReason: "The monthly report is still loading.", snapshot: dailyLoading || costingLoading || !monthlyRevenueReconciled || postedUnavailable ? null : buildPeriodMonthlySnapshot(reportYear, monthSummaries, monthFinancials) }
+    : { kind: "snapshot", notReadyReason: postedUnavailable ? "Period figures could not be loaded, so there is nothing reliable to send." : "Period figures are still loading.",
+        snapshot: dailyLoading || postedUnavailable ? null : buildPeriodDailySnapshot({
+          periodLabel: `${presetLabel} (${formatOrdinalRange(startDate, endDate)})`,
+          summary: periodSummary, days: dailyData ?? [], ledger: ledgerEntries, postedRevenueKnown, postedRevenueDays, postedDetailKnown,
+          ordersCoverageComplete, visitorsCoverageComplete, profitIsEstimated, missingDaysCount,
+        }) };
+  const emailReportType = reportsTab === "daily" ? (reportView === "monthly" ? "period_monthly" : "period_daily") : (reportsTab as "voids" | "pnl" | "cashflow" | "reconciliation");
+
   return (
     <PageLayout title="Reports" subtitle="Review revenue, costs and profit, and reconcile each trading day.">
+      <ReportEmailProvider>
       <Tabs value={reportsTab} onValueChange={setReportsTab} className="min-w-0 space-y-6">
+        <div className="flex flex-wrap items-start justify-between gap-2">
         <TabsList className="flex flex-wrap h-auto justify-start">
           <TabsTrigger value="daily" className="gap-2">
             <ShoppingBag className="h-4 w-4" />
@@ -1617,6 +1632,8 @@ export default function ReportsPage() {
             Reconciliation
           </TabsTrigger>
         </TabsList>
+        <ReportExportMenu tab={reportsTab} reportType={emailReportType} restaurantId={restaurantId} locationId={selectedLocationId ?? null} localSources={{ daily: dailyEmailSource }} />
+        </div>
 
         <TabsContent value="voids"><VoidRegister /></TabsContent>
         <TabsContent value="daily" className="space-y-4">
@@ -1881,6 +1898,7 @@ export default function ReportsPage() {
           <ReconciliationReport />
         </TabsContent>
       </Tabs>
+      </ReportEmailProvider>
     </PageLayout>
   );
 }

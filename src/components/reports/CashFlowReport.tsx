@@ -6,6 +6,7 @@ import { formatCurrency } from "@/lib/currency";
 import { Loader2, ArrowUpCircle, ArrowDownCircle, Wallet, AlertTriangle } from "lucide-react";
 import { format } from "date-fns";
 import { cn } from "@/lib/utils";
+import { useReportEmailSource } from "@/components/reports/email/ReportEmailContext";
 import { BarChart, Bar, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer, Legend, ReferenceLine } from "recharts";
 
 export function CashFlowReport() {
@@ -32,6 +33,33 @@ export function CashFlowReport() {
     "Cash Out": -row.cashOutTotal,
     "Net Flow": row.netCashFlow,
   }));
+
+  useReportEmailSource("cashflow", {
+    kind: "snapshot",
+    notReadyReason: isError ? "Cash flow could not be loaded, so there is nothing reliable to send." : "Cash flow is still loading.",
+    snapshot: isLoading || isError ? null : {
+      reportType: "cashflow",
+      periodLabel: "Last 6 months",
+      headline: [
+        { label: "Total cash in", value: formatCurrency(totals.cashIn), note: "From posted sales revenue" },
+        { label: "Payroll expense", value: formatCurrency(totals.cashOutPayroll), note: "Staff wages" },
+        { label: "Overhead expense", value: formatCurrency(totals.cashOutOverheads), note: "Fixed costs" },
+        { label: "Net cash flow", value: formatCurrency(totals.netCashFlow), tone: totals.netCashFlow >= 0 ? "good" : "bad", note: "Last 6 months" },
+        ...(supplierCash ? [
+          { label: "Paid for stock", value: formatCurrency(Number(supplierCash.paid_stock)), note: "Supplier payments by payment date" },
+          { label: "Outstanding payables", value: formatCurrency(Number(supplierCash.payables_outstanding)), note: `Verified unpaid invoices · ${formatCurrency(Number(supplierCash.payables_overdue))} overdue` },
+        ] : []),
+      ],
+      notes: [
+        "Supplier payments use actual payment dates and are shown separately from the totals; invoices marked Overhead are excluded because they are already in Overheads.",
+        ...(supplierCash ? [] : ["Supplier payment figures were not available when this report was prepared."]),
+      ],
+      sections: [{
+        title: "Monthly cash flow", columns: ["Month", "Cash in", "Payroll", "Overheads", "Total out", "Net"],
+        rows: cashFlowData.map((r) => [r.month, formatCurrency(r.cashIn), formatCurrency(r.cashOutPayroll), formatCurrency(r.cashOutOverheads), formatCurrency(r.cashOutTotal), formatCurrency(r.netCashFlow)]),
+      }],
+    },
+  });
 
   if (isError) {
     return (

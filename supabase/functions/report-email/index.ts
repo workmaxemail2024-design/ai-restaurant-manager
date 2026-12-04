@@ -1,0 +1,154 @@
+import { createClient } from "npm:@supabase/supabase-js@2";
+import { corsHeaders } from "npm:@supabase/supabase-js@2/cors";
+import {
+  REPORT_TYPES, buildVoidsSnapshot, normaliseRecipients, ordinalDate, renderReportEmail, sendReportEmails, validateSnapshot,
+  type ReportSnapshot, type ReportType, type VoidEventRow,
+} from "../_shared/reportEmail.ts";
+
+const GATEWAY_URL = "https://connector-gateway.lovable.dev/resend";
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+const DATE = /^\d{4}-\d{2}-\d{2}$/;
+const json = (b: unknown, status = 200) => new Response(JSON.stringify(b), { status, headers: { ...corsHeaders, "Content-Type": "application/json" } });
+
+type Perm = { view?: boolean; edit?: boolean; admin?: boolean };
+type Perms = { full_access?: boolean; pages?: Record<string, Perm> } & Record<string, unknown>;
+const canView = (p: Perms | null, resource: string, page?: string) => {
+  if (!p) return false;
+  if (p.full_access) return true;
+  const e = (page && p.pages?.[page]) || (p[resource] as Perm | undefined);
+  return !!(e && (e.view || e.edit || e.admin));
+};
+
+function daysBetween(start: string, end: string): string[] {
+  const out: string[] = []; const d = new Date(`${start}T00:00:00Z`); const e = new Date(`${end}T00:00:00Z`);
+  while (d <= e && out.length < 1200) { out.push(d.toISOString().slice(0, 10)); d.setUTCDate(d.getUTCDate() + 1); }
+  return out;
+}
+
+Deno.serve(async (req) => {
+  if (req.method === "OPTIONS") return new Response("ok", { headers: corsHeaders });
+  if (req.method !== "POST") return json({ error: "Method not allowed" }, 405);
+  try {
+    const auth = req.headers.get("Authorization") ?? "";
+    if (!auth.startsWith("Bearer ")) return json({ error: "Sign in required" }, 401);
+    const db = createClient(Deno.env.get("SUPABASE_URL")!, Deno.env.get("SUPABASE_ANON_KEY")!, { global: { headers: { Authorization: auth } } });
+    const { data: claims, error: claimsErr } = await db.auth.getClaims(auth.slice(7));
+    if (claimsErr || !claims?.claims?.sub) return json({ error: "Sign in required" }, 401);
+    const userEmail = String(claims.claims.email ?? "");
+
+    let body: Record<string, unknown>;
+    try { body = await req.json(); } catch { return json({ error: "Invalid request" }, 400); }
+    if (JSON.stringify(body).length > 1_500_000) return json({ error: "Report is too large to email." }, 413);
+    const mode = body.mode;
+    const reportType = body.reportType as ReportType;
+    const restaurantId = body.restaurantId;
+    const locationId = body.locationId ?? null;
+    if (mode !== "preview" && mode !== "send") return json({ error: "Invalid mode" }, 400);
+    if (!REPORT_TYPES.includes(reportType)) return json({ error: "Unknown report type" }, 400);
+    if (typeof restaurantId !== "string" || !UUID.test(restaurantId)) return json({ error: "Invalid restaurant" }, 400);
+    if (locationId !== null && (typeof locationId !== "string" || !UUID.test(locationId))) return json({ error: "Invalid location" }, 400);
+    const rec = normaliseRecipients(body.recipients);
+    if (!rec.ok) return json({ error: rec.error }, 400);
+    const idem = body.idempotencyKey;
+    if (mode === "send" && (typeof idem !== "string" || !UUID.test(idem))) return json({ error: "Missing send reference" }, 400);
+
+    // ---- authorization: active restaurant, Reports view (+ POS view for voids), location scope ----
+    const [{ data: activeRid }, { data: perms }, { data: locIds, error: locErr }] = await Promise.all([
+      db.rpc("get_user_restaurant_id"), db.rpc("get_user_permissions"), db.rpc("get_user_location_ids"),
+    ]);
+    if (activeRid !== restaurantId) return json({ error: "Switch to this restaurant before emailing its reports." }, 403);
+    if (!canView(perms as Perms, "reports", "/reports")) return json({ error: "Reports viewing permission is required." }, 403);
+    if (reportType === "voids" && !canView(perms as Perms, "pos")) return json({ error: "POS viewing permission is required for voids." }, 403);
+    if (locErr) return json({ error: "Could not confirm location access." }, 500);
+    const allowed = new Set(((locIds ?? []) as unknown[]).map((r) => typeof r === "string" ? r : (r as { get_user_location_ids: string }).get_user_location_ids));
+    const { data: locRows, error: lErr } = await db.from("locations").select("id,name").eq("restaurant_id", restaurantId);
+    if (lErr) return json({ error: "Could not load locations." }, 500);
+    const scopeLocs = (locRows ?? []).filter((l) => allowed.has(l.id) && (!locationId || l.id === locationId));
+    if (locationId && scopeLocs.length === 0) return json({ error: "You do not have access to this location." }, 403);
+    const { data: rest } = await db.from("restaurants").select("name").eq("id", restaurantId).maybeSingle();
+    const restaurantName = rest?.name ?? "Restaurant";
+    const scopeLabel = locationId ? scopeLocs[0].name : (scopeLocs.length === (locRows ?? []).length ? "All locations" : `${scopeLocs.length} accessible locations`);
+
+    // ---- content ----
+    let snapshot: ReportSnapshot;
+    if (reportType === "voids") {
+      const range = body.range as { start?: string; end?: string } | null;
+      if (range !== null && (!range || !DATE.test(range.start ?? "") || !DATE.test(range.end ?? "") || range.start! > range.end!)) return json({ error: "Invalid date range" }, 400);
+      const ids = scopeLocs.map((l) => l.id);
+      const events: VoidEventRow[] = [];
+      if (ids.length) {
+        for (let offset = 0; ; offset += 1000) {
+          let q = db.from("pos_exception_events").select("id,location_id,trading_date,source_time_text,source_operator,original_amount,removed_item_count,source_event_key")
+            .eq("restaurant_id", restaurantId).eq("event_code", "VOID").in("location_id", ids).order("trading_date").order("id").range(offset, offset + 999);
+          if (range) q = q.gte("trading_date", range.start!).lte("trading_date", range.end!);
+          const r = await q; if (r.error) return json({ error: "Could not load voids", details: r.error.message }, 500);
+          events.push(...r.data.map((e) => ({ ...e, review_status: null, resolution: null, last_note: null, order: null })));
+          if (r.data.length < 1000) break;
+        }
+      }
+      const byKey = new Map(events.map((e) => [e.source_event_key, e]));
+      for (let i = 0; i < events.length; i += 200) {
+        const chunk = events.slice(i, i + 200);
+        const rv = await db.from("pos_exception_reviews").select("event_id,review_status,resolution,last_note").in("event_id", chunk.map((e) => e.id));
+        if (rv.error) return json({ error: "Could not load void reviews", details: rv.error.message }, 500);
+        const m = new Map(rv.data.map((x) => [x.event_id, x]));
+        chunk.forEach((e) => { const x = m.get(e.id); if (x) { e.review_status = x.review_status; e.resolution = x.resolution; e.last_note = x.last_note; } });
+        const h = await db.from("pos_void_order_history").select("void_order_id,source_event_key").eq("restaurant_id", restaurantId).in("source_event_key", chunk.map((e) => e.source_event_key));
+        if (h.error) return json({ error: "Could not load void details", details: h.error.message }, 500);
+        const orderIds = [...new Set(h.data.map((x) => x.void_order_id))];
+        if (!orderIds.length) continue;
+        const [o, it] = await Promise.all([
+          db.from("pos_void_orders").select("id,order_number,void_reason").in("id", orderIds),
+          db.from("pos_void_order_items").select("void_order_id,line_index,description,quantity").in("void_order_id", orderIds).order("line_index"),
+        ]);
+        if (o.error || it.error) return json({ error: "Could not load void details" }, 500);
+        const items = new Map<string, string[]>();
+        it.data.forEach((x) => { const a = items.get(x.void_order_id) ?? []; a.push(`${x.quantity != null ? `${Number(x.quantity)}× ` : ""}${x.description ?? "item"}`); items.set(x.void_order_id, a); });
+        const orders = new Map(o.data.map((x) => [x.id, x]));
+        h.data.forEach((x) => { const e = byKey.get(x.source_event_key); const ord = orders.get(x.void_order_id); if (e && ord) e.order = { order_number: ord.order_number, void_reason: ord.void_reason, items: (items.get(ord.id) ?? []).join(", ") }; });
+      }
+      let coverage: { completeDays: number; expectedDays: number } | null = null;
+      if (range) {
+        const today = new Date().toISOString().slice(0, 10);
+        const days = daysBetween(range.start!, range.end! < today ? range.end! : today);
+        const latest = new Map<string, string>();
+        if (ids.length && days.length) {
+          for (let offset = 0; ; offset += 1000) {
+            const s = await db.from("pos_captiva_daily_sources").select("location_id,trading_date,journal_coverage,observed_at").eq("restaurant_id", restaurantId).in("location_id", ids)
+              .gte("trading_date", days[0]).lte("trading_date", days[days.length - 1]).order("observed_at", { ascending: false }).order("location_id").order("trading_date").range(offset, offset + 999);
+            if (s.error) return json({ error: "Could not load journal coverage", details: s.error.message }, 500);
+            s.data.forEach((x) => { const k = `${x.location_id}|${x.trading_date}`; if (!latest.has(k)) latest.set(k, x.journal_coverage); });
+            if (s.data.length < 1000) break;
+          }
+        }
+        coverage = { expectedDays: days.length * ids.length, completeDays: [...latest.values()].filter((v) => v === "complete").length };
+      }
+      const periodLabel = range ? (range.start === range.end ? ordinalDate(range.start!) : `${ordinalDate(range.start!)} – ${ordinalDate(range.end!)}`) : "All recorded dates";
+      snapshot = buildVoidsSnapshot({ events, locationNames: new Map(scopeLocs.map((l) => [l.id, l.name])), periodLabel, coverage });
+    } else {
+      const v = validateSnapshot(body.snapshot);
+      if (!v.ok) return json({ error: v.error }, 400);
+      if (v.snapshot.reportType !== reportType) return json({ error: "Report type mismatch" }, 400);
+      snapshot = v.snapshot;
+    }
+
+    const generatedAt = new Date().toLocaleString("en-GB", { timeZone: "Europe/Madrid", dateStyle: "long", timeStyle: "short" }) + " (Madrid)";
+    const email = renderReportEmail(snapshot, { restaurantName, scopeLabel, requestedBy: userEmail || "a RestaurantAI user", generatedAt });
+    const attachmentsInfo = email.attachments.map((a) => ({ filename: a.filename, bytes: Math.floor(a.content.length * 3 / 4) }));
+
+    const missing = ["LOVABLE_API_KEY", "RESEND_API_KEY", "REPORT_EMAIL_FROM"].filter((k) => !Deno.env.get(k));
+    if (mode === "preview") return json({ subject: email.subject, html: email.html, text: email.text, recipients: rec.recipients, attachments: attachmentsInfo, deliveryReady: missing.length === 0, missing });
+    if (missing.length) return json({ error: "Email sending is not set up yet, so nothing was sent.", code: "email_not_configured", missing }, 503);
+
+    const results = await sendReportEmails(fetch, {
+      gatewayUrl: GATEWAY_URL, lovableApiKey: Deno.env.get("LOVABLE_API_KEY")!, resendApiKey: Deno.env.get("RESEND_API_KEY")!,
+      from: Deno.env.get("REPORT_EMAIL_FROM")!, replyTo: userEmail || undefined,
+    }, rec.recipients, email, idem as string);
+    const failed = results.filter((r) => !r.accepted);
+    if (failed.length) console.error("report-email provider failures", JSON.stringify(failed.map((f) => ({ status: f.status, error: f.error }))));
+    return json({ results, accepted: results.length - failed.length, failed: failed.length }, failed.length === results.length ? 502 : 200);
+  } catch (err) {
+    console.error("report-email error", err);
+    return json({ error: "Unexpected error — nothing was confirmed as sent." }, 500);
+  }
+});

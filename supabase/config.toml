@@ -90,3 +90,6 @@ verify_jwt = true
 
 [functions.expense-sheet-extract]
 verify_jwt = true
+
+[functions.report-email]
+verify_jwt = false
