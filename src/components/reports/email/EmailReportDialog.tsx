@@ -135,6 +135,7 @@ export function EmailReportDialog({ open, onOpenChange, reportType, source, rest
                 ? <p className="text-foreground">One-time setup: <a href={RESEND_SETUP_URL} target="_blank" rel="noopener noreferrer" className="font-medium underline">connect Resend</a>, verify your sending domain in Resend, then add the sender address as <code>REPORT_EMAIL_FROM</code> in Project Settings → Secrets. Missing: {preview.missing.join(", ")}.</p>
                 : <p className="text-muted-foreground">Ask the restaurant owner to finish email setup.</p>}
             </div></div>}
+            {preview.deliveryReady && preview.testMode && <p className="flex items-start gap-2 text-sm text-warning"><AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" />Test mode: sent from {preview.from}. Resend only delivers this to the email address that owns the Resend account; other recipients will be refused. A verified sending domain is needed to email anyone else.</p>}
           </div>}
 
           {error && <p role="alert" className="flex items-start gap-2 text-sm text-destructive"><AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" />{error}</p>}

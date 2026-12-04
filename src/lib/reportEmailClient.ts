@@ -10,7 +10,7 @@ export interface ReportEmailRequest {
   snapshot?: ReportSnapshot;
   range?: { start: string; end: string } | null;
 }
-export interface PreviewResult { subject: string; html: string; text: string; recipients: string[]; attachments: { filename: string; bytes: number }[]; deliveryReady: boolean; missing: string[] }
+export interface PreviewResult { subject: string; html: string; text: string; recipients: string[]; attachments: { filename: string; bytes: number }[]; deliveryReady: boolean; missing: string[]; testMode?: boolean; from?: string }
 export interface SendResult { results: { email: string; accepted: boolean; id?: string; status?: number; error?: string }[]; accepted: number; failed: number }
 export type Outcome<T> = { ok: true; data: T } | { ok: false; error: string; code?: string; data?: Partial<SendResult> & { missing?: string[] } };
 

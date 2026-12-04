@@ -141,13 +141,17 @@ Deno.serve(async (req) => {
     const email = renderReportEmail(snapshot, { restaurantName, scopeLabel, requestedBy: userEmail || "a RestaurantAI user", generatedAt });
     const attachmentsInfo = email.attachments.map((a) => ({ filename: a.filename, bytes: Math.floor(a.content.length * 3 / 4) }));
 
-    const missing = ["LOVABLE_API_KEY", "RESEND_API_KEY", "REPORT_EMAIL_FROM"].filter((k) => !Deno.env.get(k));
-    if (mode === "preview") return json({ subject: email.subject, html: email.html, text: email.text, recipients: rec.recipients, attachments: attachmentsInfo, deliveryReady: missing.length === 0, missing });
+    const missing = ["LOVABLE_API_KEY", "RESEND_API_KEY"].filter((k) => !Deno.env.get(k));
+    // No verified sender configured yet: Resend's shared test sender, which only delivers to the Resend account owner.
+    const configuredFrom = Deno.env.get("REPORT_EMAIL_FROM")?.trim();
+    const testMode = !configuredFrom;
+    const fromAddress = configuredFrom || "RestaurantAI Reports <onboarding@resend.dev>";
+    if (mode === "preview") return json({ subject: email.subject, html: email.html, text: email.text, recipients: rec.recipients, attachments: attachmentsInfo, deliveryReady: missing.length === 0, missing, testMode, from: fromAddress });
     if (missing.length) return json({ error: "Email sending is not set up yet, so nothing was sent.", code: "email_not_configured", missing }, 503);
 
     const results = await sendReportEmails(fetch, {
       gatewayUrl: GATEWAY_URL, lovableApiKey: Deno.env.get("LOVABLE_API_KEY")!, resendApiKey: Deno.env.get("RESEND_API_KEY")!,
-      from: Deno.env.get("REPORT_EMAIL_FROM")!, replyTo: userEmail || undefined,
+      from: fromAddress, replyTo: userEmail || undefined,
     }, rec.recipients, email, idem as string);
     const failed = results.filter((r) => !r.accepted);
     if (failed.length) console.error("report-email provider failures", JSON.stringify(failed.map((f) => ({ status: f.status, error: f.error }))));
