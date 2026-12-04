@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import {
   buildVoidsSnapshot, normaliseRecipients, parseRecipients, renderReportEmail, sendReportEmails, validateSnapshot, HTML_ROW_LIMIT,
-  type ReportSnapshot, type VoidEventRow,
+  voidFields, type ReportSnapshot, type VoidEventRow, type VoidOrderDetail,
 } from "../supabase/functions/_shared/reportEmail";
 import { callReportEmail } from "../src/lib/reportEmailClient";
 import { buildPeriodDailySnapshot } from "../src/lib/reportEmailSnapshots";
@@ -37,10 +37,10 @@ describe("voids report", () => {
   test("value sums known amounts only; unknown amount is not €0", () => {
     expect(snap.headline[2].value).toBe("€20.00");
     expect(snap.notes.join(" ")).toContain("1 void has no recorded amount");
-    expect(snap.sections[0].rows.find((r) => r[6] === "Under review")![4]).toBe("Unknown");
+    expect(snap.sections[0].rows.find((r) => r[9] === "Under review")![7]).toBe("Unknown");
   });
   test("partial journal coverage is flagged", () => {
-    expect(snap.headline[3].value).toBe("20/30 days");
+    expect(snap.headline.find((h) => h.label === "Journal coverage")!.value).toBe("20/30 days");
     expect(snap.notes.join(" ")).toContain("may be missing");
   });
   test("no voids with no events shows €0 only when there are no voids", () => {
@@ -122,6 +122,46 @@ describe("period summary email", () => {
     expect(snap.sections[0].rows[1][1]).toBe("Not posted");
     expect(snap.headline[0].note).toContain("1/2 days");
     expect(snap.notes.join(" ")).toContain("not counted as €0");
+    expect(validateSnapshot(snap).ok).toBe(true);
+  });
+});
+
+describe("void register detail (real Captiva row shape)", () => {
+  const order = (o: Partial<VoidOrderDetail>): VoidOrderDetail => ({ order_number: "022", sale_date_text: "12/Nov/2026", sale_time_text: "18:43:09", order_operator: "Anastasia Floor",
+    void_operator: "Michaella Floor", void_date_text: "12 Nov 2026", void_time_text: "18:52:25", recorded_void_value_not_loss: "8.00", void_reason: null, void_category: null,
+    items: [{ line_index: 2, product_id: "1", description: "Coke", quantity: 1, unit_price: 3, line_value_not_loss: 3 }, { line_index: 1, product_id: "2", description: "Burger", quantity: 1, unit_price: 5, line_value_not_loss: 5 }],
+    history: [{ event_index: 1, code: "SALE", date_text: "12/Nov/2026", time_text: "18:43:09", operator: "Anastasia Floor", recorded_value: 8 }, { event_index: 2, code: "VOID", date_text: "12 Nov 2026", time_text: "18:52:25", operator: "Michaella Floor", recorded_value: 8 }], ...o });
+  test("opener and void recorder are separate source logins; reviewer is never an operator", () => {
+    const x = voidFields(ev({ source_operator: "Someone Else", review_status: "resolved", resolution: "paid_in_pos", reviewer: "Manager Jo", order: order({}) }));
+    expect(x.orderNumber).toBe("022");
+    expect(x.orderOpenedAt).toBe("12/Nov/2026 18:43:09");
+    expect(x.orderOpenedBy).toBe("Anastasia Floor");
+    expect(x.voidRecordedAt).toBe("12 Nov 2026 18:52:25");
+    expect(x.voidRecordedBy).toBe("Michaella Floor");
+    expect(x.sameLogin).toBe(false);
+    expect(x.value).toBe(8);
+    expect(x.reason).toBe("Reason: not recorded · Category: not recorded");
+    expect(x.reviewer).toBe("Manager Jo");
+  });
+  test("missing logins stay Not recorded, never borrowed from the other login or reviewer", () => {
+    const x = voidFields(ev({ reviewer: "Manager Jo", review_status: "reviewing", order: order({ order_operator: null, void_operator: "  " }) }));
+    expect(x.orderOpenedBy).toBe("Not recorded");
+    expect(x.voidRecordedBy).toBe("Not recorded");
+  });
+  test("without an order journal, opener is unknown and void login comes from the VOID event", () => {
+    const x = voidFields(ev({ source_operator: "Till 1 shared", order: null }));
+    expect(x.orderOpenedBy).toContain("Unknown");
+    expect(x.voidRecordedBy).toBe("Till 1 shared");
+    expect(x.orderNumber).toBe("Order journal unavailable");
+  });
+  test("email includes item and full till-history appendices in order", () => {
+    const snap = buildVoidsSnapshot({ events: [ev({ order: order({}) })], locationNames: new Map([["L1", "Rudys Bl"]]), periodLabel: "p", coverage: null });
+    expect(snap.sections.map((s) => s.title)).toEqual(["Every recorded void", "Items on voided orders", "Till history of voided orders"]);
+    expect(snap.sections[0].columns).toContain("Order opened by (till login)");
+    expect(snap.sections[0].columns).toContain("Void recorded by (till login)");
+    expect(snap.sections[1].rows.map((r) => r[3])).toEqual(["Burger", "Coke"]);
+    expect(snap.sections[2].rows.map((r) => [r[2], r[3], r[4]])).toEqual([["12/Nov/2026 18:43:09", "SALE", "Anastasia Floor"], ["12 Nov 2026 18:52:25", "VOID", "Michaella Floor"]]);
+    expect(snap.headline.find((h) => h.label === "Voided by a different login")!.value).toBe("1");
     expect(validateSnapshot(snap).ok).toBe(true);
   });
 });

@@ -14,7 +14,7 @@ export const REPORT_TYPE_LABEL: Record<ReportType, string> = {
 };
 
 export const MAX_RECIPIENTS = 20;
-export const LIMITS = { headline: 16, notes: 20, sections: 12, columns: 14, rows: 5000, cell: 500, title: 160 };
+export const LIMITS = { headline: 16, notes: 20, sections: 12, columns: 14, rows: 20000, cell: 500, title: 160 };
 export const HTML_ROW_LIMIT = 200;
 
 export interface Headline { label: string; value: string; note?: string; tone?: "good" | "bad" | "warn" }
@@ -145,11 +145,20 @@ ${notes}${sections}
 }
 
 // ---------- voids (built server-side from records) ----------
+export interface VoidOrderDetail {
+  order_number: string | null; sale_date_text: string | null; sale_time_text: string | null; order_operator: string | null;
+  void_operator: string | null; void_date_text: string | null; void_time_text: string | null;
+  recorded_void_value_not_loss: number | string | null; void_reason: string | null; void_category: string | null;
+  items: { line_index: number; product_id: string | null; description: string | null; quantity: number | string | null; unit_price: number | string | null; line_value_not_loss: number | string | null }[];
+  history: { event_index: number; code: string | null; date_text: string | null; time_text: string | null; operator: string | null; recorded_value: number | string | null }[];
+}
 export interface VoidEventRow {
   id: string; location_id: string; trading_date: string; source_time_text: string | null; source_operator: string | null;
   original_amount: number | string | null; removed_item_count: number | null; source_event_key: string;
   review_status: string | null; resolution: string | null; last_note: string | null;
-  order?: { order_number: string | null; void_reason: string | null; items: string } | null;
+  /** Display name of the manager who reviewed; null = no reviewer recorded. Never used as a till operator. */
+  reviewer?: string | null; reviewed_at?: string | null;
+  order?: VoidOrderDetail | null;
 }
 export function fmtEur(n: number): string {
   return new Intl.NumberFormat("en-IE", { style: "currency", currency: "EUR" }).format(n);
@@ -162,13 +171,42 @@ export function reviewLabel(status: string | null, resolution: string | null): s
   if (status === "reviewing") return "Under review";
   return "Not reviewed";
 }
+export const NOT_RECORDED = "Not recorded";
+const num = (v: number | string | null | undefined) => v == null || v === "" || !Number.isFinite(Number(v)) ? null : Number(v);
+const dt = (d: string | null | undefined, t: string | null | undefined) => [d, t].filter((x) => x && String(x).trim()).join(" ") || NOT_RECORDED;
+const login = (v: string | null | undefined) => (v && v.trim()) ? v.trim() : NOT_RECORDED;
+
+/**
+ * Field-by-field view of one void, taken only from the register records.
+ * Order opener and void recorder are separate till logins; missing logins stay "Not recorded".
+ * Without an order journal, the void time/login come from the VOID event itself; the opener stays unknown.
+ */
+export function voidFields(e: VoidEventRow) {
+  const o = e.order ?? null;
+  const value = o ? num(o.recorded_void_value_not_loss) ?? num(e.original_amount) : num(e.original_amount);
+  return {
+    hasJournal: !!o,
+    orderNumber: o?.order_number?.trim() || (o ? NOT_RECORDED : "Order journal unavailable"),
+    orderOpenedAt: o ? dt(o.sale_date_text, o.sale_time_text) : "Unknown — order journal unavailable",
+    orderOpenedBy: o ? login(o.order_operator) : "Unknown — order journal unavailable",
+    voidRecordedAt: o ? dt(o.void_date_text, o.void_time_text) : dt(ordinalDate(e.trading_date), e.source_time_text),
+    voidRecordedBy: login(o ? o.void_operator : e.source_operator),
+    sameLogin: !!o && !!o.order_operator?.trim() && o.order_operator.trim() === o.void_operator?.trim(),
+    value,
+    reason: o ? [o.void_reason?.trim() ? `Reason: ${o.void_reason.trim()}` : "Reason: not recorded", o.void_category?.trim() ? `Category: ${o.void_category.trim()}` : "Category: not recorded"].join(" · ") : "Unknown — order journal unavailable",
+    review: reviewLabel(e.review_status, e.resolution),
+    reviewer: e.reviewer?.trim() || (e.review_status ? "Reviewer not recorded" : "—"),
+  };
+}
+
 export function buildVoidsSnapshot(input: {
   events: VoidEventRow[]; locationNames: Map<string, string>; periodLabel: string;
   coverage: { completeDays: number; expectedDays: number } | null;
 }): ReportSnapshot {
   const ev = [...input.events].sort((a, b) => a.trading_date.localeCompare(b.trading_date) || (a.source_time_text ?? "").localeCompare(b.source_time_text ?? "") || a.id.localeCompare(b.id));
-  const amt = (e: VoidEventRow) => e.original_amount == null || e.original_amount === "" ? null : Number(e.original_amount);
-  const known = ev.filter((e) => amt(e) != null && Number.isFinite(amt(e)!));
+  const f = new Map(ev.map((e) => [e.id, voidFields(e)]));
+  const amt = (e: VoidEventRow) => f.get(e.id)!.value;
+  const known = ev.filter((e) => amt(e) != null);
   const total = known.reduce((s, e) => s + amt(e)!, 0);
   const open = ev.filter((e) => e.review_status !== "resolved");
   const openKnown = open.filter((e) => amt(e) != null);
@@ -176,10 +214,15 @@ export function buildVoidsSnapshot(input: {
   const reviewing = ev.filter((e) => e.review_status === "reviewing").length;
   const resolved = ev.length - open.length;
   const unknownAmt = ev.length - known.length;
+  const noJournal = ev.filter((e) => !e.order).length;
+  const diffLogin = ev.filter((e) => e.order && !f.get(e.id)!.sameLogin).length;
   const cov = input.coverage;
   const notes: string[] = [
-    "Recorded void value = the sum of the till-recorded amount of every void in this period, including reviewed and resolved ones. It is the value removed at the till, not a confirmed loss.",
+    "Recorded void value = the sum of the till-recorded void value (recorded_void_value_not_loss) of every void in this period, including reviewed and resolved ones. It is the value removed at the till, not a confirmed loss.",
+    "“Order opened by” and “Void recorded by” are the till logins exactly as Captiva recorded them. A shared or generic login cannot identify a person, and the reviewer is never shown as a till operator.",
   ];
+  if (diffLogin) notes.push(`${diffLogin} void${diffLogin === 1 ? " was" : "s were"} recorded under a different till login from the one that opened the order (or one of the logins is not recorded).`);
+  if (noJournal) notes.push(`${noJournal} void${noJournal === 1 ? " has" : "s have"} no detailed order journal: the order number, who opened it, items and till history are unknown.`);
   if (unknownAmt) notes.push(`${unknownAmt} void${unknownAmt === 1 ? " has" : "s have"} no recorded amount and ${unknownAmt === 1 ? "is" : "are"} not included in the value (not counted as €0).`);
   if (cov && cov.completeDays < cov.expectedDays) notes.push(`A complete till journal is confirmed for ${cov.completeDays} of ${cov.expectedDays} restaurant-days in this period. Voids on the other days may be missing, so a low count is not proof of zero voids.`);
   if (!cov) notes.push("This covers all recorded dates; journal completeness is not checked across all history.");
@@ -187,21 +230,37 @@ export function buildVoidsSnapshot(input: {
     { label: "Voids recorded", value: String(ev.length), note: `${resolved} resolved · ${reviewing} under review · ${ev.length - resolved - reviewing} not reviewed` },
     { label: "Unresolved", value: String(open.length), tone: open.length ? "bad" : "good", note: open.length ? `${openKnown.length < open.length ? "≥ " : ""}${fmtEur(openValue)} recorded value still open` : "Every void is resolved" },
     { label: "Recorded void value", value: known.length ? fmtEur(total) : ev.length ? "Unknown" : fmtEur(0), note: unknownAmt ? `${unknownAmt} without an amount excluded` : "Till value, not a confirmed loss" },
+    { label: "Voided by a different login", value: String(diffLogin), tone: diffLogin ? "warn" : undefined, note: "Order opener ≠ void recorder" },
     { label: "Journal coverage", value: cov ? `${cov.completeDays}/${cov.expectedDays} days` : "Not checked", tone: cov && cov.completeDays < cov.expectedDays ? "warn" : undefined, note: cov ? (cov.completeDays < cov.expectedDays ? "Partial — voids may be missing" : "Complete for every day") : "All recorded dates" },
   ];
-  const rows = ev.map((e) => [
-    `${ordinalDate(e.trading_date)} ${e.source_time_text ?? "time unavailable"}`,
-    input.locationNames.get(e.location_id) ?? "Location",
-    e.source_operator || "Unknown till login",
-    [e.order?.order_number ? `Order ${e.order.order_number}` : null, e.order?.items || (e.removed_item_count != null ? `${e.removed_item_count} item${e.removed_item_count === 1 ? "" : "s"} removed` : null)].filter(Boolean).join(" · ").slice(0, 480) || "Item detail unavailable",
-    amt(e) == null ? "Unknown" : fmtEur(amt(e)!),
-    (e.order?.void_reason || "Not recorded").slice(0, 200),
-    reviewLabel(e.review_status, e.resolution),
-    (e.last_note ?? "").slice(0, 300),
-  ]);
+  const ref = (e: VoidEventRow) => `${input.locationNames.get(e.location_id) ?? "Location"} · ${ordinalDate(e.trading_date)} · ${f.get(e.id)!.orderNumber}`;
+  const rows = ev.map((e) => { const x = f.get(e.id)!; return [
+    input.locationNames.get(e.location_id) ?? "Location", ordinalDate(e.trading_date), x.orderNumber,
+    x.orderOpenedAt, x.orderOpenedBy, x.voidRecordedAt, x.voidRecordedBy,
+    x.value == null ? "Unknown" : fmtEur(x.value), x.reason, x.review, x.reviewer, (e.last_note ?? "").slice(0, 300),
+  ]; });
+  const itemRows: string[][] = []; const histRows: string[][] = [];
+  for (const e of ev) {
+    if (!e.order) continue;
+    for (const i of [...e.order.items].sort((a, b) => a.line_index - b.line_index)) {
+      const q = num(i.quantity); const u = num(i.unit_price); const v = num(i.line_value_not_loss);
+      itemRows.push([ref(e), String(i.line_index), q == null ? NOT_RECORDED : String(q), (i.description?.trim() || i.product_id || NOT_RECORDED).slice(0, 200), u == null ? NOT_RECORDED : fmtEur(u), v == null ? NOT_RECORDED : fmtEur(v)]);
+    }
+    for (const h of [...e.order.history].sort((a, b) => a.event_index - b.event_index)) {
+      const v = num(h.recorded_value);
+      histRows.push([ref(e), String(h.event_index), dt(h.date_text, h.time_text), h.code?.trim() || NOT_RECORDED, login(h.operator), v == null ? NOT_RECORDED : fmtEur(v)]);
+    }
+  }
   return {
     reportType: "voids", periodLabel: input.periodLabel, headline, notes,
-    sections: [{ title: "Every recorded void", description: "Oldest first. Includes reviewed and resolved voids.", columns: ["When", "Restaurant", "Till login", "Order / items", "Recorded value", "Till reason", "Review", "Manager note"], rows }],
+    sections: [
+      { title: "Every recorded void", description: "Oldest first. Includes reviewed and resolved voids. Times are as recorded by the till.",
+        columns: ["Restaurant", "Trading date", "Order / receipt", "Order opened (date/time)", "Order opened by (till login)", "Void recorded (date/time)", "Void recorded by (till login)", "Recorded void value (not a loss)", "Reason / category", "Review", "Reviewed by", "Manager note"], rows },
+      { title: "Items on voided orders", description: "Every item line from the order journal. Line values are till values, not losses.",
+        columns: ["Void", "Line", "Qty", "Item", "Unit price", "Line value (not a loss)"], rows: itemRows },
+      { title: "Till history of voided orders", description: "Every till action on each order, in the order Captiva recorded them.",
+        columns: ["Void", "Step", "Date/time", "Code", "Till login", "Recorded value"], rows: histRows },
+    ],
   };
 }
 

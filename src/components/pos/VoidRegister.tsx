@@ -1,5 +1,6 @@
-import { useMemo, useState } from "react";
+import { useMemo, useState, type ReactNode } from "react";
 import { useReportEmailSource } from "@/components/reports/email/ReportEmailContext";
+import { voidFields } from "../../../supabase/functions/_shared/reportEmail";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { usePersistentState } from "@/hooks/usePersistentState";
 import { formatOrdinalDate, formatOrdinalRange, monthLabel } from "@/lib/ordinalDate";
@@ -37,10 +38,23 @@ function CaseDetails({ event }: { event: Event }) {
       if (match.error) throw match.error;
       if (!match.data) return null;
       const result = await supabase.from("pos_void_orders")
-        .select("order_number,order_operator,void_reason,void_category,pos_void_order_items(*),pos_void_order_history(*)")
+        .select("order_number,sale_date_text,sale_time_text,order_operator,void_operator,void_date_text,void_time_text,recorded_void_value_not_loss,void_reason,void_category,pos_void_order_items(*),pos_void_order_history(*)")
         .eq("id",match.data.void_order_id).eq("location_id",event.location_id).single();
       if (result.error) throw result.error;
       return result.data;
+    }
+  });
+  const review = useQuery({
+    queryKey: ["void-case-review", event.id], refetchInterval: 60000,
+    queryFn: async () => {
+      const r = await supabase.from("pos_exception_reviews").select("review_status,resolution,last_note,reviewed_by,reviewed_at").eq("event_id", event.id).maybeSingle();
+      if (r.error) throw r.error;
+      let reviewer: string | null = null;
+      if (r.data?.reviewed_by) {
+        const p = await supabase.from("profiles").select("full_name,email").eq("id", r.data.reviewed_by).maybeSingle();
+        reviewer = p.data?.full_name || p.data?.email || "Reviewer name unavailable";
+      }
+      return { ...r.data, reviewer };
     }
   });
   const audit = useQuery({
@@ -66,15 +80,32 @@ function CaseDetails({ event }: { event: Event }) {
     finally { setSaving(false); }
   }
   const order = detail.data;
+  const fields = voidFields({ ...event, review_status: review.data?.review_status ?? null, resolution: review.data?.resolution ?? null, last_note: review.data?.last_note ?? null,
+    reviewer: review.data?.reviewer ?? null, order: order ? { ...order, items: order.pos_void_order_items, history: order.pos_void_order_history } : null });
+  const F = ({ label, children, strong }: { label: string; children: ReactNode; strong?: boolean }) =>
+    <div className="min-w-0"><dt className="text-xs text-muted-foreground">{label}</dt><dd className={cn("break-words", strong && "font-semibold")}>{children}</dd></div>;
   return <div className="space-y-3 border-t p-3">
-    <p>Captiva recorded a VOID event on {formatOrdinalDate(event.trading_date, true)} at {event.source_time_text ?? "an unknown time"} under the till login <strong>{event.source_operator ?? "Unavailable"}</strong>. Recorded value: {value(event.original_amount)}.</p>
-    {detail.isError ? <p role="alert">Could not load order details.</p> : detail.isLoading ? <p>Checking order details…</p> : order ? <>
-      <p>Order {order.order_number} · Opened by {order.order_operator ?? "Unavailable"} · Reason: {order.void_reason || "No reason supplied"} · Category: {order.void_category || "Unavailable"}</p>
+    {detail.isError ? <p role="alert">Could not load order details.</p> : detail.isLoading ? <p>Checking order details…</p> : <>
+      <dl className="grid grid-cols-1 gap-3 rounded-lg border-2 border-primary/40 bg-primary/5 p-3 sm:grid-cols-2 lg:grid-cols-3" aria-label="Void details">
+        <F label="Trading date">{formatOrdinalDate(event.trading_date, true)}</F>
+        <F label="Order / receipt" strong>{fields.orderNumber}</F>
+        <F label="Recorded void value (not a loss)" strong>{value(fields.value)}</F>
+        <F label="Order opened (date/time)">{fields.orderOpenedAt}</F>
+        <F label="Order opened by (till login)" strong>{fields.orderOpenedBy}</F>
+        <F label="Void recorded (date/time)">{fields.voidRecordedAt}</F>
+        <F label="Void recorded by (till login)" strong>{fields.voidRecordedBy}{fields.hasJournal && !fields.sameLogin && <span className="ml-2 rounded border border-warning px-1.5 text-xs text-warning">Different login from order</span>}</F>
+        <F label="Reason / category">{fields.reason}</F>
+        <F label="Review">{review.isError ? "Could not load review" : fields.review}</F>
+        <F label="Reviewed by (manager)">{review.isError ? "Unavailable" : fields.reviewer}{review.data?.reviewed_at ? ` · ${new Date(review.data.reviewed_at).toLocaleString("en-IE")}` : ""}</F>
+      </dl>
+      <p className="text-xs text-muted-foreground">Till logins are shown exactly as Captiva recorded them; a shared login does not identify a person. The reviewer is not a till operator.</p>
+      {order ? <>
       <h4 className="font-medium">Items on the order</h4>
-      <ul>{[...order.pos_void_order_items].sort((a,b)=>a.line_index-b.line_index).map(i=><li key={i.id}>{i.quantity} × {i.description || i.product_id} · {value(i.line_value_not_loss)}</li>)}</ul>
+      <ul>{[...order.pos_void_order_items].sort((a,b)=>a.line_index-b.line_index).map(i=><li key={i.id}>{i.quantity ?? "Qty not recorded"} × {i.description || i.product_id || "Item not recorded"} · {value(i.line_value_not_loss)}</li>)}</ul>
       <h4 className="font-medium">Till history</h4>
-      <ol>{[...order.pos_void_order_history].sort((a,b)=>a.event_index-b.event_index).map(h=><li key={h.id}>{h.date_text} {h.time_text} · {h.code} · {h.operator || "Unknown login"} · {value(h.recorded_value)}</li>)}</ol>
-    </> : <p className="text-muted-foreground">Detailed order journal unavailable. The items, reason and sequence of till actions are unknown.</p>}
+      <ol>{[...order.pos_void_order_history].sort((a,b)=>a.event_index-b.event_index).map(h=><li key={h.id}>{[h.date_text,h.time_text].filter(Boolean).join(" ") || "Time not recorded"} · {h.code || "Code not recorded"} · Till login: {h.operator || "Not recorded"} · {value(h.recorded_value)}</li>)}</ol>
+      </> : <p className="text-muted-foreground">Detailed order journal unavailable. The order number, who opened it, items and sequence of till actions are unknown.</p>}
+    </>}
     <small>Case {event.id} · Source: {event.journal_filename}</small>
     {canEdit && <div className="space-y-2">
       <h4 className="font-medium">Manager review</h4>
@@ -184,7 +215,7 @@ export function VoidRegister() {
   const sel = period==="calendar" && selectedDay.startsWith(month) ? dayInfo(selectedDay) : null;
   const caseList=(rows:Reviewed[])=>rows.map(e=><article key={e.id} className="rounded-lg border">
     <button type="button" className="w-full text-left p-3 min-h-11" aria-expanded={opened===e.id} onClick={()=>setOpened(opened===e.id?null:e.id)}>
-      <strong>{formatOrdinalDate(e.trading_date, true)} · {e.source_time_text || "Time unavailable"}</strong> · {locations.find(l=>l.id===e.location_id)?.name || "Location"} · {e.source_operator || "Unknown till login"} · {value(e.original_amount)}
+      <strong>{formatOrdinalDate(e.trading_date, true)} · {e.source_time_text || "Time unavailable"}</strong> · {locations.find(l=>l.id===e.location_id)?.name || "Location"} · Void recorded by (till login): {e.source_operator || "Not recorded"} · {value(e.original_amount)}
       {" "}<span className={cn("rounded px-1.5 text-xs border", e.review_status==="resolved" ? "border-primary/60 text-primary" : "border-destructive text-destructive")}>{e.review_status==="resolved" ? `Resolved${e.resolution ? " · "+e.resolution.replace(/_/g," ") : ""}` : e.review_status==="reviewing" ? "Under review" : "Not reviewed"}</span>
       {" "}<span className="underline">{opened===e.id?"Close case":"View case"}</span>
     </button>{opened===e.id && <CaseDetails event={e} />}

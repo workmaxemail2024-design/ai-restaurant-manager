@@ -89,23 +89,28 @@ Deno.serve(async (req) => {
       const byKey = new Map(events.map((e) => [e.source_event_key, e]));
       for (let i = 0; i < events.length; i += 200) {
         const chunk = events.slice(i, i + 200);
-        const rv = await db.from("pos_exception_reviews").select("event_id,review_status,resolution,last_note").in("event_id", chunk.map((e) => e.id));
+        const rv = await db.from("pos_exception_reviews").select("event_id,review_status,resolution,last_note,reviewed_by,reviewed_at").in("event_id", chunk.map((e) => e.id));
         if (rv.error) return json({ error: "Could not load void reviews", details: rv.error.message }, 500);
+        const reviewerIds = [...new Set(rv.data.map((x) => x.reviewed_by).filter(Boolean))] as string[];
+        const names = new Map<string, string>();
+        if (reviewerIds.length) {
+          const p = await db.from("profiles").select("id,full_name,email").in("id", reviewerIds);
+          if (!p.error) p.data.forEach((x) => names.set(x.id, x.full_name || x.email || ""));
+        }
         const m = new Map(rv.data.map((x) => [x.event_id, x]));
-        chunk.forEach((e) => { const x = m.get(e.id); if (x) { e.review_status = x.review_status; e.resolution = x.resolution; e.last_note = x.last_note; } });
-        const h = await db.from("pos_void_order_history").select("void_order_id,source_event_key").eq("restaurant_id", restaurantId).in("source_event_key", chunk.map((e) => e.source_event_key));
+        chunk.forEach((e) => { const x = m.get(e.id); if (x) { e.review_status = x.review_status; e.resolution = x.resolution; e.last_note = x.last_note; e.reviewed_at = x.reviewed_at;
+          e.reviewer = x.reviewed_by ? (names.get(x.reviewed_by) || "Reviewer name unavailable") : null; } });
+        const h = await db.from("pos_void_order_history").select("void_order_id,source_event_key").eq("restaurant_id", restaurantId).in("location_id", ids).in("source_event_key", chunk.map((e) => e.source_event_key));
         if (h.error) return json({ error: "Could not load void details", details: h.error.message }, 500);
         const orderIds = [...new Set(h.data.map((x) => x.void_order_id))];
         if (!orderIds.length) continue;
-        const [o, it] = await Promise.all([
-          db.from("pos_void_orders").select("id,order_number,void_reason").in("id", orderIds),
-          db.from("pos_void_order_items").select("void_order_id,line_index,description,quantity").in("void_order_id", orderIds).order("line_index"),
-        ]);
-        if (o.error || it.error) return json({ error: "Could not load void details" }, 500);
-        const items = new Map<string, string[]>();
-        it.data.forEach((x) => { const a = items.get(x.void_order_id) ?? []; a.push(`${x.quantity != null ? `${Number(x.quantity)}× ` : ""}${x.description ?? "item"}`); items.set(x.void_order_id, a); });
+        const o = await db.from("pos_void_orders")
+          .select("id,location_id,order_number,sale_date_text,sale_time_text,order_operator,void_operator,void_date_text,void_time_text,recorded_void_value_not_loss,void_reason,void_category,pos_void_order_items(line_index,product_id,description,quantity,unit_price,line_value_not_loss),pos_void_order_history(event_index,code,date_text,time_text,operator,recorded_value)")
+          .eq("restaurant_id", restaurantId).in("id", orderIds);
+        if (o.error) return json({ error: "Could not load void details", details: o.error.message }, 500);
         const orders = new Map(o.data.map((x) => [x.id, x]));
-        h.data.forEach((x) => { const e = byKey.get(x.source_event_key); const ord = orders.get(x.void_order_id); if (e && ord) e.order = { order_number: ord.order_number, void_reason: ord.void_reason, items: (items.get(ord.id) ?? []).join(", ") }; });
+        h.data.forEach((x) => { const e = byKey.get(x.source_event_key); const ord = orders.get(x.void_order_id);
+          if (e && ord && ord.location_id === e.location_id) e.order = { ...ord, items: ord.pos_void_order_items ?? [], history: ord.pos_void_order_history ?? [] }; });
       }
       let coverage: { completeDays: number; expectedDays: number } | null = null;
       if (range) {
