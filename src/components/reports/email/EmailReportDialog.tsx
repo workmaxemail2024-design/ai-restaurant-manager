@@ -8,6 +8,9 @@ import { supabase } from "@/integrations/supabase/client";
 import { MAX_RECIPIENTS, REPORT_TYPE_LABEL, parseRecipients, type ReportType } from "../../../../supabase/functions/_shared/reportEmail";
 import { callReportEmail, type PreviewResult, type SendResult } from "@/lib/reportEmailClient";
 import type { ReportEmailSource } from "./ReportEmailContext";
+import { usePermissions } from "@/hooks/usePermissions";
+
+const RESEND_SETUP_URL = "https://lovable.dev/connectors/resend/connect?workspace=tfIwbVj886wZCdGVbSig";
 
 interface Props {
   open: boolean;
@@ -29,6 +32,8 @@ export function EmailReportDialog({ open, onOpenChange, reportType, source, rest
   const [sendKey, setSendKey] = useState<string>(() => crypto.randomUUID());
   const [result, setResult] = useState<SendResult | null>(null);
 
+  const { hasFullAccess } = usePermissions();
+  const deliveryBlocked = !!preview && !preview.deliveryReady;
   const notReady = !restaurantId ? "Select a restaurant first." : !source ? "This report has not finished loading." : source.kind === "snapshot" && !source.snapshot ? (source.notReadyReason ?? "This report has no figures to send yet.") : "";
   const allAccepted = !!result && result.failed === 0;
 
@@ -124,7 +129,12 @@ export function EmailReportDialog({ open, onOpenChange, reportType, source, rest
             {view === "html"
               ? <iframe title="Email preview" sandbox="" srcDoc={preview.html} className="h-[50vh] w-full rounded border bg-background" />
               : <pre className="max-h-[50vh] overflow-auto whitespace-pre-wrap rounded border bg-muted/40 p-3 text-xs">{preview.text}</pre>}
-            {!preview.deliveryReady && <p className="flex items-start gap-2 text-sm text-warning"><AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" />Email sending is not set up yet, so Send will not deliver anything. Missing: {preview.missing.join(", ")}.</p>}
+            {!preview.deliveryReady && <div className="flex items-start gap-2 text-sm text-warning"><AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" /><div className="space-y-1">
+              <p>Email sending is not set up yet, so sending is turned off. The preview above is exactly what will be sent once it is.</p>
+              {hasFullAccess()
+                ? <p className="text-foreground">One-time setup: <a href={RESEND_SETUP_URL} target="_blank" rel="noopener noreferrer" className="font-medium underline">connect Resend</a>, verify your sending domain in Resend, then add the sender address as <code>REPORT_EMAIL_FROM</code> in Project Settings → Secrets. Missing: {preview.missing.join(", ")}.</p>
+                : <p className="text-muted-foreground">Ask the restaurant owner to finish email setup.</p>}
+            </div></div>}
           </div>}
 
           {error && <p role="alert" className="flex items-start gap-2 text-sm text-destructive"><AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" />{error}</p>}
@@ -137,7 +147,7 @@ export function EmailReportDialog({ open, onOpenChange, reportType, source, rest
         </div>}
         <DialogFooter className="gap-2">
           <Button variant="outline" className="h-11" disabled={!!busy} onClick={() => onOpenChange(false)}>{allAccepted ? "Close" : "Cancel"}</Button>
-          {!notReady && <Button className="h-11" disabled={!preview || !!busy || allAccepted} onClick={doSend}>
+          {!notReady && <Button className="h-11" disabled={!preview || deliveryBlocked || !!busy || allAccepted} onClick={doSend}>
             {busy === "send" && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}{result && !allAccepted ? "Retry send" : allAccepted ? "Sent" : `Send to ${recipients.length} recipient${recipients.length === 1 ? "" : "s"}`}
           </Button>}
         </DialogFooter>
