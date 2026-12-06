@@ -63,9 +63,7 @@ interface CaptivaSettings {
 }
 
 export default function POSIntegrationsPage() {
-  const { selectedLocationId: globalLocationId } = useGlobalLocation();
-  // Page filter starts from the header location; changing it here only filters this page.
-  const [selectedLocation, setSelectedLocation] = useState<string>(globalLocationId ?? "");
+  const { selectedLocationId: selectedLocation } = useGlobalLocation();
   const [isAddOpen, setIsAddOpen] = useState(false);
   const [editingIntegration, setEditingIntegration] = useState<POSIntegration | null>(null);
   const [formData, setFormData] = useState({
@@ -87,41 +85,42 @@ export default function POSIntegrationsPage() {
   const { data: integrations, isLoading: integrationsLoading, refetch: refetchIntegrations } = usePOSIntegrations(selectedLocation || undefined);
   const { data: syncLogs, refetch: refetchLogs } = usePOSSyncLogs(selectedLocation || undefined);
 
-  // Captiva backend evidence per restaurant (read-only staging rows; never booked as revenue here).
+  const [tradingDay, setTradingDay] = useState("");
+  const visibleLocations = (locations ?? []).filter(location => !selectedLocation || location.id === selectedLocation);
   const stagedQ = useQuery({
-    queryKey: ["captiva-backend-status", (locations ?? []).map((l) => l.id).join(",")],
-    enabled: (locations ?? []).length > 0,
+    queryKey: ["captiva-backend-status", tradingDay, visibleLocations.map(location => location.id)],
+    enabled: visibleLocations.length > 0,
     queryFn: async () => {
-      const { data, error } = await supabase
-        .from("pos_captiva_daily_sources")
-        .select("id, location_id, store_id, trading_date, official_gross, official_net, journal_coverage, reconciliation_state, observed_at")
-        .order("trading_date", { ascending: false })
-        .limit(500);
-      if (error) throw error;
-      const rows = data ?? [];
-      const ids = rows.map((r) => r.id);
-      const approved = new Set<string>();
-      if (ids.length) {
-        const { data: ap, error: apErr } = await supabase.from("pos_captiva_daily_approvals").select("source_id").in("source_id", ids);
-        if (apErr) throw apErr;
-        (ap ?? []).forEach((a) => approved.add(a.source_id));
-      }
-      const byLoc = new Map<string, typeof rows>();
-      for (const r of rows) byLoc.set(r.location_id, [...(byLoc.get(r.location_id) ?? []), r]);
-      // "Applied" = an approved latest day that also has a booked POS daily summary.
-      const out = new Map<string, { latest: (typeof rows)[number]; view: ReturnType<typeof captivaConnectionView> }>();
-      for (const [loc, list] of byLoc) {
-        const latest = list[0];
-        let applied = false;
-        if (approved.has(latest.id)) {
-          const { count, error: sErr } = await supabase.from("pos_daily_summaries").select("id", { count: "exact", head: true })
-            .eq("location_id", loc).eq("report_date", latest.trading_date);
-          if (sErr) throw sErr;
-          applied = (count ?? 0) > 0;
-        }
-        out.set(loc, { latest, view: captivaConnectionView({ sources: list, approvedSourceIds: approved, latestSourceId: latest.id, latestApplied: applied }) });
-      }
-      return out;
+      const statuses = await Promise.all(visibleLocations.map(async ({ id }) => {
+        let query = supabase
+          .from("pos_captiva_daily_sources")
+          .select("id, location_id, store_id, trading_date, official_gross, official_net, official_vat, official_orders, journal_standard_payments, journal_coverage, reconciliation_state, observed_at")
+          .eq("location_id", id);
+        if (tradingDay) query = query.eq("trading_date", tradingDay);
+        const { data: latest, error } = await query
+          .order("trading_date", { ascending: false })
+          .order("observed_at", { ascending: false })
+          .order("id", { ascending: false })
+          .limit(1)
+          .maybeSingle();
+        if (error) throw error;
+        if (!latest) return null;
+
+        const { count, error: approvalError } = await supabase
+          .from("pos_captiva_daily_approvals")
+          .select("source_id", { count: "exact", head: true })
+          .eq("source_id", latest.id);
+        if (approvalError) throw approvalError;
+
+        // Legacy XLS summaries can share this date and location. They do not prove this source was applied.
+        const view = captivaConnectionView({
+          sources: [latest],
+          latestSourceId: latest.id,
+          approvedSourceIds: new Set(count ? [latest.id] : []),
+        });
+        return [id, { latest, view }] as const;
+      }));
+      return new Map(statuses.filter(status => status !== null));
     },
   });
   const createIntegration = useCreatePOSIntegration();
@@ -694,23 +693,6 @@ export default function POSIntegrationsPage() {
       }
     >
       <div className="space-y-4">
-        {/* Location Filter */}
-        <Card>
-          <CardContent className="py-3">
-            <div className="flex flex-wrap items-center gap-3">
-              <MapPin className="h-4 w-4 text-muted-foreground" />
-              <Select value={selectedLocation} onValueChange={v => setSelectedLocation(v === "all" ? "" : v)}>
-                <SelectTrigger className="w-56 h-10 text-sm" aria-label="Filter this page by location"><SelectValue placeholder="All locations" /></SelectTrigger>
-                <SelectContent>
-                  <SelectItem value="all">All Locations</SelectItem>
-                  {locations?.map(l => <SelectItem key={l.id} value={l.id}>{l.name}</SelectItem>)}
-                </SelectContent>
-              </Select>
-              <span className="text-xs text-muted-foreground">Filters this page only</span>
-            </div>
-          </CardContent>
-        </Card>
-
         {/* At-a-glance Captiva status per restaurant (from the Captiva backend, not per-location API settings) */}
         <Card>
           <CardHeader className="pb-3">
@@ -719,6 +701,9 @@ export default function POSIntegrationsPage() {
               Daily totals sent by your Captiva backend for each store. They are held for review and count as sales only after they are approved and applied.
             </CardDescription>
             <div className="flex flex-wrap items-center gap-2 pt-2">
+              <Label htmlFor="captiva-day">Trading date</Label>
+              <Input id="captiva-day" type="date" className="w-auto" value={tradingDay} onChange={event => setTradingDay(event.target.value)} />
+              {tradingDay && <Button variant="ghost" onClick={() => setTradingDay("")}>Show latest</Button>}
               <Button variant="outline" className="h-11" onClick={() => stagedQ.refetch()} disabled={stagedQ.isFetching} aria-label="Refresh connection status">
                 <RefreshCw className={`h-4 w-4 mr-2 ${stagedQ.isFetching ? "animate-spin" : ""}`} />
                 {stagedQ.isFetching ? "Checking…" : "Refresh connection status"}
@@ -741,23 +726,28 @@ export default function POSIntegrationsPage() {
               <div className="grid gap-3 md:grid-cols-3">{[1, 2, 3].map((i) => <Skeleton key={i} className="h-40" />)}</div>
             ) : (
             <div className="grid gap-3 md:grid-cols-3">
-              {(locations ?? []).filter(l => !selectedLocation || l.id === selectedLocation).map(l => {
+              {visibleLocations.map(l => {
                 const st = stagedQ.data?.get(l.id);
                 const v = st?.view ?? captivaConnectionView({ sources: [] });
                 return (
                   <div key={l.id} className="rounded-md border p-3 space-y-2 text-sm">
                     <div className="flex items-center justify-between gap-2">
                       <span className="font-medium truncate" title={l.name}>{l.name}</span>
-                      <Badge variant={v.link === "connected" ? "default" : v.link === "stale" ? "destructive" : "secondary"}>
+                      {!tradingDay && <Badge variant={v.link === "connected" ? "default" : v.link === "stale" ? "destructive" : "secondary"}>
                         {v.link === "connected" ? "Connected" : v.link === "stale" ? "No recent data" : "Not linked"}
-                      </Badge>
+                      </Badge>}
                     </div>
-                    <p className="font-medium">{v.headline}</p>
+                    <p className="font-medium">{tradingDay ? (st ? "Snapshot received" : "No snapshot for this date") : v.headline}</p>
                     <dl className="grid grid-cols-[auto_1fr] gap-x-3 gap-y-1 text-xs">
                       <dt className="text-muted-foreground">Store code</dt><dd className="font-mono">{v.storeCode ?? "—"}</dd>
-                      <dt className="text-muted-foreground">Latest trading day</dt><dd>{v.latestTradingDate ?? "—"}</dd>
+                      <dt className="text-muted-foreground">Trading day</dt><dd>{v.latestTradingDate ?? "—"}</dd>
                       <dt className="text-muted-foreground">Received</dt><dd>{v.lastReceivedAt ? format(new Date(v.lastReceivedAt), "MMM d, HH:mm") : "—"}</dd>
                       {st && <><dt className="text-muted-foreground">Official total</dt><dd>{st.latest.official_gross != null ? `${formatCurrency(Number(st.latest.official_gross))} gross` : "Unknown"}{st.latest.official_net != null ? ` · ${formatCurrency(Number(st.latest.official_net))} net` : ""}</dd></>}
+                      {st && <>
+                        <dt>VAT</dt><dd>{st.latest.official_vat == null ? "Unknown" : formatCurrency(st.latest.official_vat)}</dd>
+                        <dt>Orders</dt><dd>{st.latest.official_orders ?? "Unknown"}</dd>
+                        <dt>Payments minus gross</dt><dd>{st.latest.journal_standard_payments == null || st.latest.official_gross == null ? "Unknown" : formatCurrency(st.latest.journal_standard_payments - st.latest.official_gross)}</dd>
+                      </>}
                       <dt className="text-muted-foreground">Journal</dt><dd>{v.coverage}</dd>
                     </dl>
                     <p className="text-xs">{v.reconciliation}</p>
