@@ -9,6 +9,16 @@ export const VOID_STATUS_LABEL: Record<VoidDayStatus, string> = {
   future: "Future",
 };
 
+/** Count one imported event per location and source key, including resolved cases. */
+export function dedupeExceptionEvents<T extends { id: string; location_id: string; source_event_key: string }>(events: T[]): T[] {
+  const ids = new Set<string>(), keys = new Set<string>();
+  return events.filter((event) => {
+    const key = `${event.location_id}|${event.source_event_key}`;
+    if (ids.has(event.id) || keys.has(key)) return false;
+    ids.add(event.id); keys.add(key); return true;
+  });
+}
+
 const iso = (d: Date) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
 
 /** Weeks (Mon..Sun) covering the month; days outside the month are null. */

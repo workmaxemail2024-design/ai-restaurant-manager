@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { formatOrdinalDate, formatOrdinalRange, ordinal } from "@/lib/ordinalDate";
-import { monthGrid, voidDayStatus } from "@/lib/voidCalendar";
+import { dedupeExceptionEvents, monthGrid, voidDayStatus } from "@/lib/voidCalendar";
 import { coversByLocationDay, coversTotal } from "@/lib/captivaCovers";
 
 describe("ordinal dates", () => {
@@ -12,6 +12,14 @@ describe("ordinal dates", () => {
 });
 
 describe("void calendar", () => {
+  test("counts distinct source events once, including resolved events", () => {
+    const rows = [
+      { id: "1", location_id: "a", source_event_key: "same", review_status: "resolved" },
+      { id: "2", location_id: "a", source_event_key: "same", review_status: null },
+      { id: "3", location_id: "b", source_event_key: "same", review_status: null },
+    ];
+    expect(dedupeExceptionEvents(rows).map((row) => row.id)).toEqual(["1", "3"]);
+  });
   test("Monday-first: 1 Nov 2026 is Sunday", () => {
     const g = monthGrid(2026, 10);
     expect(g[0].slice(0, 6).every((c) => c === null)).toBe(true);

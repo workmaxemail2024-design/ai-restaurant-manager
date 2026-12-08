@@ -14,8 +14,11 @@ describe("refund register", () => {
     expect(refundDayStatus({ ...base, date: "2026-11-28", completeLocationIds: new Set() })).toBe("missing");
     expect(refundDayStatus({ ...base, date: "2026-12-09", completeLocationIds: new Set() })).toBe("future");
   });
-  it("exports its own refunds snapshot with original sale amounts and no invented review", () => {
-    const s = buildRefundsSnapshot({ events: [ev({}), ev({ id: "x", source_event_key: "k9", original_amount: null })], locationNames: new Map([["L1", "Maximilians"]]), periodLabel: "28 Nov", coverage: { expectedDays: 1, completeDays: 1 } });
+  it("exports its own scoped refunds snapshot with inclusive endpoints and no invented review", () => {
+    const s = buildRefundsSnapshot({
+      events: [ev({}), ev({ id: "x", source_event_key: "k9", original_amount: null }), ev({ id: "before", source_event_key: "before", trading_date: "2026-11-27" }), ev({ id: "other", source_event_key: "other", location_id: "L2" })],
+      locationNames: new Map([["L1", "Maximilians"]]), periodLabel: "28 Nov", coverage: { expectedDays: 1, completeDays: 1 }, start: "2026-11-28", end: "2026-11-28",
+    });
     expect(s.reportType).toBe("refunds");
     expect(s.headline[1].value).toBe("€193.49");
     expect(s.sections[0].rows[0]).toEqual(["2026-11-28", "16:35:06", "Maximilians", "Op", "€193.49", "No review recorded"]);

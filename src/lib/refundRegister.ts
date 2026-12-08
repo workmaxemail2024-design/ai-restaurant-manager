@@ -48,8 +48,9 @@ const eur = (n: number) => `€${n.toLocaleString("en-IE", { minimumFractionDigi
 export function buildRefundsSnapshot(input: {
   events: RefundEvent[]; locationNames: Map<string, string>; periodLabel: string;
   coverage: { expectedDays: number; completeDays: number } | null;
+  start?: string; end?: string;
 }): ReportSnapshot {
-  const ev = cleanRefunds(input.events, [...input.locationNames.keys()]);
+  const ev = cleanRefunds(input.events, [...input.locationNames.keys()], input.start, input.end);
   const known = ev.filter((e) => e.original_amount != null);
   const sum = Math.round(known.reduce((a, e) => a + Number(e.original_amount), 0) * 100) / 100;
   const cov = input.coverage;

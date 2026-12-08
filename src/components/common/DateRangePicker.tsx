@@ -85,6 +85,7 @@ interface DateRangePickerProps {
   preset: DatePreset;
   onApply: (startDate: string, endDate: string, preset: DatePreset) => void;
   className?: string;
+  weekStartsOn?: 0 | 1;
 }
 
 export function DateRangePicker({
@@ -92,7 +93,8 @@ export function DateRangePicker({
   endDate,
   preset,
   onApply,
-  className
+  className,
+  weekStartsOn = 0
 }: DateRangePickerProps) {
   const isMobile = useIsMobile();
   const [open, setOpen] = useState(false);
@@ -250,6 +252,7 @@ export function DateRangePicker({
       <div className="flex flex-col items-center">
         <Calendar
           mode="range"
+          weekStartsOn={weekStartsOn}
           selected={tempRange}
           onSelect={() => { /* selection handled explicitly in onDayClick */ }}
           onDayClick={handleDayClick}

@@ -3,9 +3,10 @@ import { useReportEmailSource } from "@/components/reports/email/ReportEmailCont
 import { voidFields } from "../../../supabase/functions/_shared/reportEmail";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { usePersistentState } from "@/hooks/usePersistentState";
-import { formatOrdinalDate, formatOrdinalRange, monthLabel } from "@/lib/ordinalDate";
-import { monthGrid, voidDayStatus, VOID_STATUS_LABEL, type VoidDayStatus } from "@/lib/voidCalendar";
+import { formatOrdinalDate, formatOrdinalRange } from "@/lib/ordinalDate";
+import { dedupeExceptionEvents, voidDayStatus, VOID_STATUS_LABEL } from "@/lib/voidCalendar";
 import { cn } from "@/lib/utils";
+import { EventMonthCalendar, EventRegisterControls } from "@/components/reports/EventRegisterCalendar";
 import { useRestaurant } from "@/contexts/RestaurantContext";
 import { useLocation } from "@/contexts/LocationContext";
 import { useDateRange } from "@/contexts/DateRangeContext";
@@ -123,14 +124,6 @@ function CaseDetails({ event }: { event: Event }) {
 }
 
 const todayIso = () => { const d = new Date(); return `${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,"0")}-${String(d.getDate()).padStart(2,"0")}`; };
-const STATUS_STYLE: Record<VoidDayStatus, string> = {
-  open: "bg-destructive/15 border-destructive text-destructive",
-  clear: "bg-primary/10 border-primary/60 text-primary",
-  resolved: "bg-primary/10 border-primary/60 text-primary",
-  unknown: "bg-muted/40 border-border text-muted-foreground",
-  future: "bg-background border-dashed border-border text-muted-foreground",
-};
-const STATUS_MARK: Record<VoidDayStatus, string> = { open: "!", clear: "✓", resolved: "✓", unknown: "?", future: "" };
 
 type Reviewed = Event & { review_status: string | null; resolution: string | null };
 
@@ -154,8 +147,8 @@ export function VoidRegister() {
   const rid=currentRestaurant?.id;
   const k=(n:string)=>`voids:${n}:${rid ?? "none"}`;
   const [period,setPeriod] = usePersistentState<"calendar"|"all"|"range">(k("period"),"calendar");
-  const [selectedDay,setSelectedDay] = usePersistentState<string>(k("day"),todayIso());
-  const [month,setMonth] = usePersistentState<string>(k("month"),todayIso().slice(0,7));
+  const [selectedDay,setSelectedDay] = useState(startDate);
+  const [month,setMonth] = useState(startDate.slice(0,7));
   const [opened,setOpened] = useState<string|null>(null);
   const allowed=hasPermission("pos","view");
   const [y,m]=month.split("-").map(Number);
@@ -180,7 +173,7 @@ export function VoidRegister() {
       const src=await sq; if(src.error) throw src.error;
       const latest=new Map<string,string>();
       src.data.forEach(s=>{const key=`${s.location_id}|${s.trading_date}`; if(!latest.has(key)) latest.set(key,s.journal_coverage);});
-      return { events: await attachReviews(evs), coverage: latest };
+      return { events: dedupeExceptionEvents(await attachReviews(evs)), coverage: latest };
     }
   });
 
@@ -197,7 +190,7 @@ export function VoidRegister() {
         const result=await q;
         if(result.error) throw result.error;
         rows.push(...result.data);
-        if(result.data.length<500) return attachReviews(rows);
+        if(result.data.length<500) return attachReviews(rows).then(dedupeExceptionEvents);
       }
     }
   });
@@ -211,7 +204,6 @@ export function VoidRegister() {
     const complete=new Set(scopeIds.filter(l=>calendar.data?.coverage.get(`${l}|${date}`)==="complete"));
     return { ...voidDayStatus({ date, today, locationIds: scopeIds, completeLocationIds: complete, eventStatuses: evs.map(e=>e.review_status) }), evs, complete: complete.size };
   };
-  const shift=(d:number)=>{const n=new Date(y,m-1+d,1); setMonth(`${n.getFullYear()}-${String(n.getMonth()+1).padStart(2,"0")}`);};
   const sel = period==="calendar" && selectedDay.startsWith(month) ? dayInfo(selectedDay) : null;
   const caseList=(rows:Reviewed[])=>rows.map(e=><article key={e.id} className="rounded-lg border">
     <button type="button" className="w-full text-left p-3 min-h-11" aria-expanded={opened===e.id} onClick={()=>setOpened(opened===e.id?null:e.id)}>
@@ -223,40 +215,13 @@ export function VoidRegister() {
 
   return <section className="space-y-3">
     <h2 className="text-lg font-semibold">Till void register</h2>
-    <div className="flex flex-wrap items-center gap-3"><label>View <select className="h-10 rounded border px-2" value={period} onChange={e=>{setPeriod(e.target.value as typeof period); setOpened(null);}}>
-      <option value="calendar">Calendar by day</option><option value="all">All recorded dates</option><option value="range">Selected date range</option></select></label>
-      {period==="range" && <><DateRangeSelector /><span className="text-sm text-muted-foreground">{formatOrdinalRange(startDate,endDate)}</span></>}</div>
+    <EventRegisterControls period={period} onPeriodChange={(next)=>{setPeriod(next);setOpened(null);}} rangeControl={<DateRangeSelector weekStartsOn={1} />} />
     <p className="text-sm text-muted-foreground">Checks for imported events every minute while open. Till values alone do not establish a loss.</p>
 
     {period==="calendar" ? <>
-      <div className="rounded-xl border p-3 max-w-md">
-        <div className="flex items-center justify-between mb-2">
-          <Button variant="ghost" className="h-11 w-11 p-0" aria-label="Previous month" onClick={()=>shift(-1)}>‹</Button>
-          <strong>{monthLabel(y,m-1)}</strong>
-          <Button variant="ghost" className="h-11 w-11 p-0" aria-label="Next month" onClick={()=>shift(1)}>›</Button>
-        </div>
-        {calendar.isError ? <p role="alert">Could not load the void calendar. Nothing has changed — it will retry.</p> : <>
-        <div className="grid grid-cols-[2rem_repeat(7,minmax(0,1fr))] gap-1 text-center text-xs text-muted-foreground">
-          <span>Wk</span>{["Mon","Tue","Wed","Thu","Fri","Sat","Sun"].map(d=><span key={d}>{d}</span>)}
-        </div>
-        {monthGrid(y,m-1).map((week,wi)=>{
-          const firstDay=week.find(Boolean)!; const dt=new Date(firstDay); const t=new Date(Date.UTC(dt.getFullYear(),dt.getMonth(),dt.getDate())); const dn=(t.getUTCDay()+6)%7; t.setUTCDate(t.getUTCDate()-dn+3); const w1=new Date(Date.UTC(t.getUTCFullYear(),0,4)); const wk=1+Math.round(((t.getTime()-w1.getTime())/86400000-3+((w1.getUTCDay()+6)%7))/7);
-          return <div key={wi} className="grid grid-cols-[2rem_repeat(7,minmax(0,1fr))] gap-1 mt-1">
-          <span className="self-center text-center text-xs text-muted-foreground">{wk}</span>
-          {week.map((date,di)=>{ if(!date) return <span key={di} />;
-            const info=calendar.isLoading ? null : dayInfo(date);
-            const st=info?.status ?? "unknown";
-            const label=`${formatOrdinalDate(date,true)}: ${VOID_STATUS_LABEL[st]}${info?.total ? `, ${info.total} void${info.total>1?"s":""}${info.open ? `, ${info.open} open` : ""}` : ""}`;
-            return <button key={date} type="button" aria-label={label} title={label} aria-pressed={selectedDay===date}
-              onClick={()=>{setSelectedDay(date); setOpened(null);}}
-              className={cn("h-11 rounded-lg border text-sm flex flex-col items-center justify-center leading-none", STATUS_STYLE[st], selectedDay===date && "ring-2 ring-ring ring-offset-1")}>
-              <span>{Number(date.slice(8))}</span><span className="text-[10px]" aria-hidden>{info?.open ? `${info.open}!` : STATUS_MARK[st]}</span>
-            </button>;})}
-        </div>;})}
-        <ul className="mt-2 flex flex-wrap gap-x-3 gap-y-1 text-xs text-muted-foreground">
-          <li>! Needs review (red)</li><li>✓ No voids / all resolved — journal confirmed complete (green)</li><li>? Not confirmed, partial journal or no data (grey)</li>
-        </ul></>}
-      </div>
+      {calendar.isError ? <p role="alert">Could not load the void calendar. Nothing has changed — it will retry.</p> :
+        <EventMonthCalendar month={month} selectedDay={selectedDay} eventNoun={{ singular: "void", plural: "voids" }} loading={calendar.isLoading}
+          onMonthChange={setMonth} onSelectDay={(date)=>{setSelectedDay(date);setOpened(null);}} countForDay={(date)=>dayInfo(date).total} />}
       {sel && <div className="space-y-2">
         <h3 className="font-medium">{formatOrdinalDate(selectedDay,true)} — {VOID_STATUS_LABEL[sel.status]}</h3>
         <p className="text-sm text-muted-foreground">{sel.total} void{sel.total===1?"":"s"}{sel.open ? ` · ${sel.open} open` : ""} · complete journal received for {sel.complete} of {scopeIds.length} restaurant{scopeIds.length===1?"":"s"}.</p>
