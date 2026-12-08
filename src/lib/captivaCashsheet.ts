@@ -57,12 +57,13 @@ export function parseCashsheetText(text: string): ParseResult {
     const [store_id, trading_date, cashpoint, shift] = key.split("|");
     const t = ps.join("\n");
     const label = `${trading_date} cashpoint ${cashpoint} shift ${shift}`;
-    const cash = amountAfter(t, /Cash Declared(?:\s*\(Adjusted\))?/);
+    // real Captiva layout labels the adjusted cash declaration "** Cash:" (footnote "** Cash Declared adjusted…")
+    const cash = amountAfter(t, /\*\*\s*Cash(?=\s*:)/) ?? amountAfter(t, /Cash Declared(?:\s*\(Adjusted\))?(?!\s+adjusted\b)/);
     const nonCash = amountAfter(t, /Non[- ]?Cash Declarations?/);
     const totDecl = amountAfter(t, /Total Declarations?/);
     const totPay = amountAfter(t, /Total Payments?/);
     const diff = amountAfter(t, /\bDifference/);
-    const statusM = t.match(/\b(SHORT|OVER|BALANCED|EXACT)\b\s*(?:€?\s*(-?[\d,]+\.\d{2}))?/);
+    const statusM = t.match(/\b(SHORT|OVER|BALANCED|EXACT)\b\s*:?\s*(?:€?\s*(-?[\d,]+\.\d{2}))?/);
     const missing = [cash == null && "cash declared", nonCash == null && "non-cash declarations", totDecl == null && "total declarations", totPay == null && "total payments", diff == null && "difference"].filter(Boolean);
     const tenders: CashsheetTender[] = [];
     const seen = new Set<string>();
@@ -83,7 +84,7 @@ export function parseCashsheetText(text: string): ParseResult {
     if (Math.abs(cash! + nonCash! - totDecl!) > 0.01) { errors.push(`${label}: declarations do not add up — rejected.`); continue; }
     if (Math.abs(totPay! - totDecl! - diff!) > 0.01) { errors.push(`${label}: difference does not equal payments minus declarations — rejected.`); continue; }
     shifts.push({
-      store_id, store_name: t.match(/\b(?:Store|Site)\b[^\n]*?\d{5}\s*[-–:]?\s*([A-Za-z][^\n(]*)/i)?.[1]?.trim() ?? null,
+      store_id, store_name: t.match(/\b(?:Store|Site)\b[^\n]*?\d{5}\s*[-–:]?\s*([A-Za-z][^\n(]*)/i)?.[1]?.trim() ?? t.match(/^\s*([A-Za-z][^\n(]*?)\s*\(\d{5}\)/m)?.[1]?.trim() ?? null,
       trading_date, cashpoint, shift, currency: /\bEUR\b|€/.test(t) ? "EUR" : "EUR",
       opened_time: t.match(/Opened[^\d\n]*(\d{1,2}:\d{2}(?::\d{2})?)/i)?.[1] ?? null,
       closed_time: t.match(/Closed[^\d\n]*(\d{1,2}:\d{2}(?::\d{2})?)/i)?.[1] ?? null,
