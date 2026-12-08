@@ -453,6 +453,8 @@ export type Database = {
       captiva_cashsheet_shifts: {
         Row: {
           cash_declared: number
+          cashdrops_amount: number | null
+          cashdrops_count: number | null
           cashpoint: string
           certified: boolean
           closed_time: string | null
@@ -464,6 +466,10 @@ export type Database = {
           location_id: string
           noncash_declared: number
           opened_time: string | null
+          payins_amount: number | null
+          payins_count: number | null
+          payouts_amount: number | null
+          payouts_count: number | null
           restaurant_id: string
           shift: string
           status: string
@@ -476,6 +482,8 @@ export type Database = {
         ComputedFields: never
         Insert: {
           cash_declared: number
+          cashdrops_amount?: number | null
+          cashdrops_count?: number | null
           cashpoint: string
           certified: boolean
           closed_time?: string | null
@@ -487,6 +495,10 @@ export type Database = {
           location_id: string
           noncash_declared: number
           opened_time?: string | null
+          payins_amount?: number | null
+          payins_count?: number | null
+          payouts_amount?: number | null
+          payouts_count?: number | null
           restaurant_id: string
           shift: string
           status: string
@@ -498,6 +510,8 @@ export type Database = {
         }
         Update: {
           cash_declared?: number
+          cashdrops_amount?: number | null
+          cashdrops_count?: number | null
           cashpoint?: string
           certified?: boolean
           closed_time?: string | null
@@ -509,6 +523,10 @@ export type Database = {
           location_id?: string
           noncash_declared?: number
           opened_time?: string | null
+          payins_amount?: number | null
+          payins_count?: number | null
+          payouts_amount?: number | null
+          payouts_count?: number | null
           restaurant_id?: string
           shift?: string
           status?: string

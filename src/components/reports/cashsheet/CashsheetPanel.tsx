@@ -19,6 +19,10 @@ import { toast } from "sonner";
 import { FileUp } from "lucide-react";
 
 import { pdfToText } from "@/lib/captivaCashsheetPdf";
+import { movementTotals } from "@/lib/tillActivity";
+
+const MOVES = [["payouts", "Payouts/Drawings"], ["payins", "Pay-ins"], ["cashdrops", "Cash drops"]] as const;
+const moveText = (s: any) => MOVES.map(([k, l]) => s[`${k}_count`] == null ? `${l}: not on sheet (unknown)` : `${l}: (${s[`${k}_count`]}) ${formatCurrency(Number(s[`${k}_amount`]))}`).join(" · ");
 
 const sb = supabase as any;
 
@@ -44,7 +48,7 @@ export function CashsheetPanel() {
     queryFn: async () => {
       const scope = (q: any) => { q = q.eq("restaurant_id", restaurantId); return selectedLocationId ? q.eq("location_id", selectedLocationId) : q; };
       const shifts = await readAllProductPages<any>(async (o, s) => await scope(sb.from("captiva_cashsheet_shifts")
-        .select("id,location_id,store_id,trading_date,cashpoint,shift,opened_time,closed_time,certified,cash_declared,noncash_declared,total_declared,total_payments,difference,status,status_amount,import:captiva_cashsheet_imports(source_kind,file_name,file_sha256)"))
+        .select("id,location_id,store_id,trading_date,cashpoint,shift,opened_time,closed_time,certified,cash_declared,noncash_declared,total_declared,total_payments,difference,status,status_amount,payouts_count,payouts_amount,payins_count,payins_amount,cashdrops_count,cashdrops_amount,import:captiva_cashsheet_imports(source_kind,file_name,file_sha256)"))
         .gte("trading_date", startDate).lte("trading_date", endDate).order("trading_date").order("id").range(o, o + s - 1));
       const ids = shifts.map((x: any) => x.id);
       const tenders = ids.length ? await readAllProductPages<any>(async (o, s) => await sb.from("captiva_cashsheet_tenders")
@@ -104,7 +108,7 @@ export function CashsheetPanel() {
     });
     setBusy(false);
     if (error) { toast.error(error.message); return; }
-    toast.success(res.inserted ? `Imported ${res.inserted} shift${res.inserted === 1 ? "" : "s"}${res.skipped ? `, ${res.skipped} already stored` : ""}.` : "Already imported — nothing changed.");
+    toast.success(res.inserted ? `Imported ${res.inserted} shift${res.inserted === 1 ? "" : "s"}${res.skipped ? `, ${res.skipped} already stored` : ""}${res.enriched ? `, cash movements added to ${res.enriched}` : ""}.` : res.enriched ? `Already imported — cash movements added to ${res.enriched} shift${res.enriched === 1 ? "" : "s"}.` : "Already imported — nothing changed.");
     setPreview(null);
     qc.invalidateQueries({ queryKey: ["captiva-cashsheets"] });
   }
@@ -136,6 +140,11 @@ export function CashsheetPanel() {
               <Stat label="Payments − declared" value={formatCurrency(totals.difference)} />
               <Stat label="Shifts needing a count" value={`${totals.requiresCount} of ${data.shifts.length}`} />
             </div>
+            <div className="grid grid-cols-3 gap-2">
+              {MOVES.map(([k, l]) => { const m = movementTotals(data.shifts, k); return (
+                <Stat key={k} label={`${l} (cash sheet)`} value={m.count == null ? "Unknown" : `(${m.count}) ${formatCurrency(m.amount!)}${m.unknownShifts ? ` · ${m.unknownShifts} shift${m.unknownShifts === 1 ? "" : "s"} unknown` : ""}`} />
+              ); })}
+            </div>
             <p className="text-xs text-muted-foreground">Payment types are a breakdown of payments taken, not extra revenue. A shift that is not certified or has nothing declared still needs a count — the difference is not a confirmed shortage or settlement.</p>
             <div className="flex flex-wrap gap-1.5">
               {[...totals.tenders.entries()].map(([k, v]) => <Badge key={k} variant="secondary">{k}: {formatCurrency(v)}</Badge>)}
@@ -155,6 +164,7 @@ export function CashsheetPanel() {
                     </div>
                     <p className="text-xs text-muted-foreground">Opened {s.opened_time ?? "unknown"} · Closed {s.closed_time ?? "not recorded"} · Till status {s.status}{s.status_amount != null ? ` ${formatCurrency(s.status_amount)}` : ""}</p>
                     <p className="text-xs">Payments {formatCurrency(s.total_payments)} · Declared {formatCurrency(s.total_declared)} (cash {formatCurrency(s.cash_declared)}, non-cash {formatCurrency(s.noncash_declared)}) · Difference {formatCurrency(s.difference)} · Official gross {g != null ? formatCurrency(g) : "unknown"}</p>
+                    <p className="text-xs text-muted-foreground">Cash movements: {moveText(s)}</p>
                     <ul className="text-xs grid sm:grid-cols-3 gap-x-4">
                       {data.tenders.filter((t: any) => t.shift_id === s.id).map((t: any) => (
                         <li key={t.tender}>{t.tender}: {formatCurrency(t.payments)} · declared {formatCurrency(t.declared)} · variance {formatCurrency(t.variance)}</li>
@@ -189,6 +199,7 @@ export function CashsheetPanel() {
                 <div key={s.trading_date + s.cashpoint + s.shift} className="border rounded-md p-2 text-xs space-y-0.5">
                   <p className="font-medium">{format(parseISO(s.trading_date), "EEE do MMM yyyy")} · cashpoint {s.cashpoint} · shift {s.shift} · {s.certified ? "Certified" : "Not certified"}</p>
                   <p>Payments {formatCurrency(s.total_payments)} · Declared {formatCurrency(s.total_declared)} · Difference {formatCurrency(s.difference)} · {s.status}</p>
+                  <p className="text-muted-foreground">Cash movements: {moveText(s)}</p>
                   <p className="text-muted-foreground">{s.tenders.map(t => `${t.tender} ${formatCurrency(t.payments)}`).join(" · ")}</p>
                 </div>
               ))}

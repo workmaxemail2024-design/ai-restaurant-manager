@@ -13,6 +13,16 @@ const text = head(1) + ` SHORT: €7,623.75
  Personel Cycle Ref:  Status:   SHORT: €7,623.75
  Cheques:   €0.00  Cash Sales:   €2,177.70
  Cash Short   €2,177.70
+ Lodgements.  CASH DRAWER - Cash movements
+ Pay Ins:   €0.00
+ Pay-outs (Drawings):   €0.00
+ Cash drops:   €0.00
+ Cash Movements.  Cash in Till (closing):   €0.00
+ Payouts/Drawings: (0)   €0.00
+ Payins: (0)   €0.00
+ Cashdrops: (0)   €0.00
+ Floats.
+ Opening Float:   €0.00
  ** Cash Declared adjusted for opening float, cash movements etc.
 ` + head(2) + ` Payment Analysis:
  Payment   System   Declared   Variance   % Variance
@@ -33,7 +43,8 @@ describe("real Captiva PDF layout", () => {
     const s = r.shifts[0];
     expect(s).toMatchObject({ store_id: "02137", store_name: "Maximilians Blanchardstown", trading_date: "2026-11-28", cashpoint: "01", shift: "001",
       opened_time: "13:37:00", closed_time: null, certified: false, cash_declared: 0, noncash_declared: 0, total_declared: 0,
-      total_payments: 7623.75, difference: 7623.75, status: "SHORT", status_amount: 7623.75 });
+      total_payments: 7623.75, difference: 7623.75, status: "SHORT", status_amount: 7623.75,
+      payouts_count: 0, payouts_amount: 0, payins_count: 0, payins_amount: 0, cashdrops_count: 0, cashdrops_amount: 0 });
     expect(s.tenders).toEqual([
       { tender: "Visa Card", payments: 5196.05, declared: 0, variance: -5196.05 },
       { tender: "Cash", payments: 2177.7, declared: 0, variance: -2177.7 },

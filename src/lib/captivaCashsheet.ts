@@ -9,6 +9,8 @@ export interface CashsheetShift {
   opened_time: string | null; closed_time: string | null; certified: boolean;
   cash_declared: number; noncash_declared: number; total_declared: number; total_payments: number; difference: number;
   status: string; status_amount: number | null; tenders: CashsheetTender[];
+  /** Cash sheet "Cash Movements" summary; null = line not on the sheet (unknown), never zero. */
+  payouts_count: number | null; payouts_amount: number | null; payins_count: number | null; payins_amount: number | null; cashdrops_count: number | null; cashdrops_amount: number | null;
 }
 export interface ParseResult { shifts: CashsheetShift[]; errors: string[] }
 
@@ -24,6 +26,12 @@ export function parseCaptivaDate(s: string): string | null {
   m = s.match(/\b(\d{1,2})(?:st|nd|rd|th)?\s+([A-Za-z]{3})[a-z]*\.?\s+(\d{4})\b/);
   if (m && MONTHS[m[2].toLowerCase()]) return `${m[3]}-${MONTHS[m[2].toLowerCase()]}-${m[1].padStart(2, "0")}`;
   return null;
+}
+
+/** "Payouts/Drawings: (0) €0.00" → {count, amount}; absent → nulls. Only the summary line, never the drawer detail. */
+export function movementAfter(text: string, label: RegExp): { count: number | null; amount: number | null } {
+  const m = text.match(new RegExp(label.source + String.raw`\s*:\s*\((\d+)\)\s*` + MONEY, "i"));
+  return m ? { count: Number(m[1]), amount: money(m[2]) } : { count: null, amount: null };
 }
 
 function amountAfter(text: string, label: RegExp): number | null {
@@ -91,9 +99,14 @@ export function parseCashsheetText(text: string): ParseResult {
       certified: !/NOT\s+CERTIFIED/i.test(t) && /\bCERTIFIED\b/i.test(t),
       cash_declared: cash!, noncash_declared: nonCash!, total_declared: totDecl!, total_payments: totPay!, difference: diff!,
       status: statusM?.[1] ?? "UNKNOWN", status_amount: statusM?.[2] ? money(statusM[2]) : null, tenders,
+      ...movements(t),
     });
   }
   return { shifts: shifts.sort((a, b) => (a.trading_date + a.cashpoint + a.shift).localeCompare(b.trading_date + b.cashpoint + b.shift)), errors };
+}
+function movements(t: string) {
+  const po = movementAfter(t, /Payouts?\s*\/\s*Drawings/), pi = movementAfter(t, /Pay\s*-?ins/), cd = movementAfter(t, /Cash\s*drops/);
+  return { payouts_count: po.count, payouts_amount: po.amount, payins_count: pi.count, payins_amount: pi.amount, cashdrops_count: cd.count, cashdrops_amount: cd.amount };
 }
 const round2 = (n: number) => Math.round(n * 100) / 100;
 
