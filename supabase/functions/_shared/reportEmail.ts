@@ -2,7 +2,7 @@
 // function (Deno) and by the app/tests (Bun/Vite). No I/O except the injected
 // fetch in sendReportEmails.
 
-export const REPORT_TYPES = ["period_daily", "period_monthly", "pnl", "cashflow", "reconciliation", "voids"] as const;
+export const REPORT_TYPES = ["period_daily", "period_monthly", "pnl", "cashflow", "reconciliation", "voids", "refunds"] as const;
 export type ReportType = typeof REPORT_TYPES[number];
 export const REPORT_TYPE_LABEL: Record<ReportType, string> = {
   period_daily: "Period Summary — Daily",
@@ -11,6 +11,7 @@ export const REPORT_TYPE_LABEL: Record<ReportType, string> = {
   cashflow: "Cash Flow",
   reconciliation: "Reconciliation",
   voids: "Till void register",
+  refunds: "Till refund register",
 };
 
 export const MAX_RECIPIENTS = 20;

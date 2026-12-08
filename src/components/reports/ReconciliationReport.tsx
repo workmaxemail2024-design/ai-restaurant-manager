@@ -229,58 +229,9 @@ export function ReconciliationReport() {
     },
   });
 
-  if (isLoading) {
-    return <div className="text-sm text-muted-foreground">Loading reconciliation…</div>;
-  }
-
+  // Reconciliation shows only Till activity and cash sheets; the period figures above still feed its email export.
   return (
     <div className="space-y-4">
-      <Card>
-        <CardHeader className="pb-2">
-          <CardTitle className="text-base">Period Reconciliation</CardTitle>
-        </CardHeader>
-        <CardContent className="space-y-0 divide-y divide-border">
-          <WaterfallLine label="Revenue" value={totals.revenue} />
-          <WaterfallLine label="COGS" value={totals.cogs} isSubtract
-            suffix={totals.anyCogsPartial ? <Badge variant="secondary" className="text-[9px] px-1 py-0 ml-1">partial</Badge> : null}
-          />
-          <WaterfallLine label="Labour" value={totals.labour} isSubtract />
-          <WaterfallLine label="Day Expenses" value={totals.expenses} isSubtract />
-          <WaterfallLine label="Overheads" value={totals.overheads} isSubtract
-            suffix={totals.overheads > 0 ? <Badge variant="secondary" className="text-[9px] px-1 py-0 ml-1">recurring</Badge> : null}
-          />
-          <div className="flex items-center justify-between text-sm py-2 font-semibold">
-            <span>Operating Profit</span>
-            <span className={cn(totals.profit >= 0 ? "text-success" : "text-destructive")}>
-              {formatCurrency(totals.profit)}
-              <span className="text-muted-foreground text-xs font-normal ml-1.5">({profitPct.toFixed(1)}%)</span>
-            </span>
-          </div>
-        </CardContent>
-      </Card>
-
-      <Card>
-        <CardHeader className="pb-2">
-          <CardTitle className="text-base">Daily Breakdown</CardTitle>
-        </CardHeader>
-        <CardContent className="p-0">
-          <div className="grid grid-cols-[1fr_repeat(6,minmax(0,1fr))] gap-2 text-[10px] uppercase tracking-wide text-muted-foreground font-medium px-3 py-2 border-b border-border bg-muted/30">
-            <span>Day</span>
-            <span className="text-right">Revenue</span>
-            <span className="text-right">COGS</span>
-            <span className="text-right">Labour</span>
-            <span className="text-right">Expenses</span>
-            <span className="text-right">Overheads</span>
-            <span className="text-right">Profit</span>
-          </div>
-          {rows.length === 0 ? (
-            <p className="text-sm text-muted-foreground p-4">No data in selected range.</p>
-          ) : (
-            rows.map((row) => <ReconDayRow key={row.date} row={row} />)
-          )}
-        </CardContent>
-      </Card>
-
       <TillActivityPanel />
       <CashsheetPanel />
     </div>

@@ -58,6 +58,7 @@ Deno.serve(async (req) => {
     ]);
     if (activeRid !== restaurantId) return json({ error: "Switch to this restaurant before emailing its reports." }, 403);
     if (!canView(perms as Perms, "reports", "/reports")) return json({ error: "Reports viewing permission is required." }, 403);
+    if (reportType === "refunds" && !canView(perms as Perms, "pos")) return json({ error: "POS viewing permission is required for refunds." }, 403);
     if (reportType === "voids" && !canView(perms as Perms, "pos")) return json({ error: "POS viewing permission is required for voids." }, 403);
     if (locErr) return json({ error: "Could not confirm location access." }, 500);
     const allowed = new Set(((locIds ?? []) as unknown[]).map((r) => typeof r === "string" ? r : (r as { get_user_location_ids: string }).get_user_location_ids));

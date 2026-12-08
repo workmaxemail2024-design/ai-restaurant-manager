@@ -1,3 +1,4 @@
+import { RefundRegister } from "@/components/reports/refunds/RefundRegister";
 import { VoidRegister } from "@/components/pos/VoidRegister";
 import { usePersistentState } from "@/hooks/usePersistentState";
 import { formatOrdinalDate, formatOrdinalRange } from "@/lib/ordinalDate";
@@ -1606,7 +1607,7 @@ export default function ReportsPage() {
           summary: periodSummary, days: dailyData ?? [], ledger: ledgerEntries, postedRevenueKnown, postedRevenueDays, postedDetailKnown,
           ordersCoverageComplete, visitorsCoverageComplete, profitIsEstimated, missingDaysCount,
         }) };
-  const emailReportType = reportsTab === "daily" ? (reportView === "monthly" ? "period_monthly" : "period_daily") : (reportsTab as "voids" | "pnl" | "cashflow" | "reconciliation");
+  const emailReportType = reportsTab === "daily" ? (reportView === "monthly" ? "period_monthly" : "period_daily") : (reportsTab as "voids" | "refunds" | "pnl" | "cashflow" | "reconciliation");
 
   return (
     <PageLayout title="Reports" subtitle="Review revenue, costs and profit, and reconcile each trading day.">
@@ -1619,6 +1620,7 @@ export default function ReportsPage() {
             Period Summary
           </TabsTrigger>
           <TabsTrigger value="voids">Voids</TabsTrigger>
+          <TabsTrigger value="refunds">Refunds</TabsTrigger>
           <TabsTrigger value="pnl" className="gap-2">
             <FileText className="h-4 w-4" />
             Profit & Loss
@@ -1636,6 +1638,7 @@ export default function ReportsPage() {
         </div>
 
         <TabsContent value="voids"><VoidRegister /></TabsContent>
+        <TabsContent value="refunds"><RefundRegister /></TabsContent>
         <TabsContent value="daily" className="space-y-4">
           <ProductsSoldPanel start={reportStartDate} end={reportEndDate} />
           <SegmentedControl
