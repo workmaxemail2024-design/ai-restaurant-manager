@@ -386,6 +386,207 @@ export type Database = {
           },
         ]
       }
+      captiva_cashsheet_imports: {
+        Row: {
+          created_at: string
+          file_name: string | null
+          file_sha256: string | null
+          id: string
+          imported_by: string | null
+          location_id: string
+          period_end: string
+          period_start: string
+          restaurant_id: string
+          shifts_inserted: number
+          shifts_skipped: number
+          source_kind: string
+          store_id: string
+        }
+        ComputedFields: never
+        Insert: {
+          created_at?: string
+          file_name?: string | null
+          file_sha256?: string | null
+          id?: string
+          imported_by?: string | null
+          location_id: string
+          period_end: string
+          period_start: string
+          restaurant_id: string
+          shifts_inserted?: number
+          shifts_skipped?: number
+          source_kind: string
+          store_id: string
+        }
+        Update: {
+          created_at?: string
+          file_name?: string | null
+          file_sha256?: string | null
+          id?: string
+          imported_by?: string | null
+          location_id?: string
+          period_end?: string
+          period_start?: string
+          restaurant_id?: string
+          shifts_inserted?: number
+          shifts_skipped?: number
+          source_kind?: string
+          store_id?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "captiva_cashsheet_imports_location_id_fkey"
+            columns: ["location_id"]
+            isOneToOne: false
+            referencedRelation: "locations"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "captiva_cashsheet_imports_restaurant_id_fkey"
+            columns: ["restaurant_id"]
+            isOneToOne: false
+            referencedRelation: "restaurants"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
+      captiva_cashsheet_shifts: {
+        Row: {
+          cash_declared: number
+          cashpoint: string
+          certified: boolean
+          closed_time: string | null
+          created_at: string
+          currency: string
+          difference: number
+          id: string
+          import_id: string
+          location_id: string
+          noncash_declared: number
+          opened_time: string | null
+          restaurant_id: string
+          shift: string
+          status: string
+          status_amount: number | null
+          store_id: string
+          total_declared: number
+          total_payments: number
+          trading_date: string
+        }
+        ComputedFields: never
+        Insert: {
+          cash_declared: number
+          cashpoint: string
+          certified: boolean
+          closed_time?: string | null
+          created_at?: string
+          currency?: string
+          difference: number
+          id?: string
+          import_id: string
+          location_id: string
+          noncash_declared: number
+          opened_time?: string | null
+          restaurant_id: string
+          shift: string
+          status: string
+          status_amount?: number | null
+          store_id: string
+          total_declared: number
+          total_payments: number
+          trading_date: string
+        }
+        Update: {
+          cash_declared?: number
+          cashpoint?: string
+          certified?: boolean
+          closed_time?: string | null
+          created_at?: string
+          currency?: string
+          difference?: number
+          id?: string
+          import_id?: string
+          location_id?: string
+          noncash_declared?: number
+          opened_time?: string | null
+          restaurant_id?: string
+          shift?: string
+          status?: string
+          status_amount?: number | null
+          store_id?: string
+          total_declared?: number
+          total_payments?: number
+          trading_date?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "captiva_cashsheet_shifts_import_id_fkey"
+            columns: ["import_id"]
+            isOneToOne: false
+            referencedRelation: "captiva_cashsheet_imports"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "captiva_cashsheet_shifts_location_id_fkey"
+            columns: ["location_id"]
+            isOneToOne: false
+            referencedRelation: "locations"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "captiva_cashsheet_shifts_restaurant_id_fkey"
+            columns: ["restaurant_id"]
+            isOneToOne: false
+            referencedRelation: "restaurants"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
+      captiva_cashsheet_tenders: {
+        Row: {
+          declared: number
+          id: string
+          location_id: string
+          payments: number
+          position: number
+          restaurant_id: string
+          shift_id: string
+          tender: string
+          variance: number
+        }
+        ComputedFields: never
+        Insert: {
+          declared: number
+          id?: string
+          location_id: string
+          payments: number
+          position: number
+          restaurant_id: string
+          shift_id: string
+          tender: string
+          variance: number
+        }
+        Update: {
+          declared?: number
+          id?: string
+          location_id?: string
+          payments?: number
+          position?: number
+          restaurant_id?: string
+          shift_id?: string
+          tender?: string
+          variance?: number
+        }
+        Relationships: [
+          {
+            foreignKeyName: "captiva_cashsheet_tenders_shift_id_fkey"
+            columns: ["shift_id"]
+            isOneToOne: false
+            referencedRelation: "captiva_cashsheet_shifts"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
       daily_ai_summaries: {
         Row: {
           created_at: string
@@ -5763,6 +5964,17 @@ export type Database = {
         Returns: string
       }
       get_user_role_id: { Args: Record<PropertyKey, never>; Returns: string }
+      import_captiva_cashsheet: {
+        Args: {
+          p_file_name: string
+          p_file_sha256: string
+          p_location_id: string
+          p_shifts: Json
+          p_source_kind: string
+          p_store_id: string
+        }
+        Returns: Json
+      }
       import_jnum:
         | { Args: { _j: Json; _k: string }; Returns: number }
         | { Args: { _v: Json }; Returns: number }

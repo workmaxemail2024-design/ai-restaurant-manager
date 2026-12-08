@@ -16,6 +16,7 @@ import { format, parseISO } from "date-fns";
 import { cn } from "@/lib/utils";
 import { useReportEmailSource } from "@/components/reports/email/ReportEmailContext";
 import { formatOrdinalRange } from "@/lib/ordinalDate";
+import { CashsheetPanel } from "@/components/reports/cashsheet/CashsheetPanel";
 
 const AVG_HOURLY_RATE = 12.5;
 
@@ -278,6 +279,8 @@ export function ReconciliationReport() {
           )}
         </CardContent>
       </Card>
+
+      <CashsheetPanel />
     </div>
   );
 }
