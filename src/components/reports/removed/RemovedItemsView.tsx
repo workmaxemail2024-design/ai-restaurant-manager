@@ -148,7 +148,7 @@ export function RemovedItemsView(p: RemovedItemsViewProps) {
         {showKind && <span className="rounded border px-1.5 text-xs">{EVENT_KIND_LABEL[kind]}</span>}
         <span className="text-muted-foreground">{locName(e.location_id)} · {e.source_operator?.trim() || NO_LOGIN}</span>
         <span className="ml-auto flex items-center gap-2 font-medium">
-          {kind === "REMITEMS" ? (e.removed_item_count == null ? "Units unavailable" : plural(e.removed_item_count, "unit")) : kind === "VOID" || kind === "REFUND" ? money(e.original_amount) : ""}
+          {kind === "REMITEMS" ? (e.removed_item_count == null ? "Units unavailable" : plural(e.removed_item_count, "unit")) : kind === "VOID" ? `Void value ${money(e.original_amount)} (not a loss)` : kind === "REFUND" ? `Original sale ${money(e.original_amount)}` : ""}
           <ChevronDown className={cn("h-4 w-4 text-muted-foreground transition-transform", opened === e.id && "rotate-180")} aria-hidden="true" />
         </span>
       </button>
@@ -203,7 +203,7 @@ export function RemovedItemsView(p: RemovedItemsViewProps) {
           onMonthChange={(next) => go(() => setMonth(next))} onSelectDay={(d) => go(() => setSelectedDay(d))} countForDay={(d) => removals.filter((e) => e.trading_date === d).length} />
         {dayRows ? <div className="space-y-2">
           <h3 className="font-medium">{formatOrdinalDate(selectedDay, true)}</h3>
-          <p className="text-sm text-muted-foreground">{plural(dayRows.length, "removal event")} · {dayRows.reduce((a, e) => a + (e.removed_item_count ?? 0), 0)} units · full journal read for {dayComplete} of {plural(p.scopeIds.length, "location")}.</p>
+          <p className="text-sm text-muted-foreground">{plural(dayRows.length, "removal event")} · {unitsText(dayRows)} · full journal read for {dayComplete} of {plural(p.scopeIds.length, "location")}.</p>
           {dayRows.length === 0 && <p className="text-sm">{selectedDay > p.today ? "Future date — nothing recorded yet." : dayComplete === p.scopeIds.length && dayComplete > 0 ? "No removals — the full journal was read for this day." : "No removals found, but the journal is missing or partial for this day, so removals may be missing."}</p>}
           {eventList(dayRows, false)}<Pager page={page} total={dayRows.length} onPage={setPage} />
         </div> : <p className="text-sm text-muted-foreground">Selected day {formatOrdinalDate(selectedDay)} is in another month. Pick a day above.</p>}
@@ -296,4 +296,9 @@ const unknown = (list: StaffEvent[], k: TillEventKind) => ofKind(list, k).filter
 function sumKnown(list: StaffEvent[], k: TillEventKind): number | null {
   const known = ofKind(list, k).filter((e) => e.original_amount != null);
   return known.length ? Math.round(known.reduce((a, e) => a + Number(e.original_amount), 0) * 100) / 100 : null;
+}
+function unitsText(list: StaffEvent[]): string {
+  const t = removalTotals(list);
+  if (t.events && t.unitsUnknown === t.events) return "units unavailable";
+  return t.unitsUnknown ? `${t.units} units (${t.events - t.unitsUnknown} of ${t.events} known)` : `${t.units} units`;
 }
