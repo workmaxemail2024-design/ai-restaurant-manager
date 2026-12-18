@@ -1,4 +1,5 @@
 import { RefundRegister } from "@/components/reports/refunds/RefundRegister";
+import { RemovedItemsRegister } from "@/components/reports/removed/RemovedItemsRegister";
 import { VoidRegister } from "@/components/pos/VoidRegister";
 import { usePersistentState } from "@/hooks/usePersistentState";
 import { formatOrdinalDate, formatOrdinalRange } from "@/lib/ordinalDate";
@@ -1621,6 +1622,7 @@ export default function ReportsPage() {
           </TabsTrigger>
           <TabsTrigger value="voids">Voids</TabsTrigger>
           <TabsTrigger value="refunds">Refunds</TabsTrigger>
+          <TabsTrigger value="removed">Removed Items</TabsTrigger>
           <TabsTrigger value="pnl" className="gap-2">
             <FileText className="h-4 w-4" />
             Profit & Loss
@@ -1634,11 +1636,13 @@ export default function ReportsPage() {
             Reconciliation
           </TabsTrigger>
         </TabsList>
-        <ReportExportMenu tab={reportsTab} reportType={emailReportType} restaurantId={restaurantId} locationId={selectedLocationId ?? null} localSources={{ daily: dailyEmailSource }} />
+        {/* Removed Items has no email report; it offers its own filtered download, so no other tab's report can be sent from it. */}
+        {reportsTab !== "removed" && <ReportExportMenu tab={reportsTab} reportType={emailReportType} restaurantId={restaurantId} locationId={selectedLocationId ?? null} localSources={{ daily: dailyEmailSource }} />}
         </div>
 
         <TabsContent value="voids"><VoidRegister /></TabsContent>
         <TabsContent value="refunds"><RefundRegister /></TabsContent>
+        <TabsContent value="removed"><RemovedItemsRegister /></TabsContent>
         <TabsContent value="daily" className="space-y-4">
           <ProductsSoldPanel start={reportStartDate} end={reportEndDate} />
           <SegmentedControl
