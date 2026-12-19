@@ -2826,6 +2826,48 @@ export type Database = {
           },
         ]
       }
+      pos_owner_payment_days: {
+        Row: {
+          location_id: string
+          observed_at: string
+          orders: NonNullable<Json>
+          request_id: string
+          restaurant_id: string
+          source_id: string
+          store_id: string
+          trading_date: string
+        }
+        ComputedFields: never
+        Insert: {
+          location_id: string
+          observed_at?: string
+          orders: NonNullable<Json>
+          request_id: string
+          restaurant_id: string
+          source_id: string
+          store_id: string
+          trading_date: string
+        }
+        Update: {
+          location_id?: string
+          observed_at?: string
+          orders?: NonNullable<Json>
+          request_id?: string
+          restaurant_id?: string
+          source_id?: string
+          store_id?: string
+          trading_date?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "pos_owner_payment_days_source_id_fkey"
+            columns: ["source_id"]
+            isOneToOne: true
+            referencedRelation: "pos_captiva_daily_sources"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
       pos_recovery_claims: {
         Row: {
           already_in_pos: boolean | null
@@ -5787,6 +5829,16 @@ export type Database = {
         Returns: number
       }
       can_edit_inventory: { Args: Record<PropertyKey, never>; Returns: boolean }
+      capture_owner_payments: {
+        Args: {
+          p_day: string
+          p_orders: Json
+          p_preview: boolean
+          p_request: string
+          p_store: string
+        }
+        Returns: string
+      }
       confirm_statement_match: {
         Args: { p_invoice_id: string; p_line_id: string; p_payment_id: string }
         Returns: undefined
