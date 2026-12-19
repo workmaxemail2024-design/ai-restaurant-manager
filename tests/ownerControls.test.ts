@@ -1,7 +1,7 @@
 import { describe, it, expect } from "bun:test";
 import {
   buildOwnerDays, buildRefundQueue, compareRefund, dailyTotals, findEventOrder, latestSources, orderTimeline, ownerEventPath, parseOrders, refundCategory, refundFlags, toCents,
-  eventLabel, type PaymentDayRow, type SourceRow,
+  eventLabel, refundStaffSummary, refundSummary, timelineWarnings, type OwnerDay, type PaymentDayRow, type SourceRow,
 } from "../src/lib/ownerControls";
 
 // Invented fixtures in the documented shape — no real orders.
@@ -86,19 +86,98 @@ describe("refund review", () => {
     expect(compareRefund(onlyBefore).comparable).toBe(false);
     expect(refundFlags(onlyBefore, onlyBefore.events[0])).toEqual(["cash_before", "mixed", "no_later_payment"]);
   });
-  it("orders the queue cash first, then mixed, no later payment, uncertain timing, other", () => {
+  it("orders the queue high priority first, then unmatched, then cash, mixed, uncertain timing, other", () => {
     const mixed = { order_key: "m", events: [{ event_key: "m", code: "REFUND", at: `${D}T10:00:00`, operator: null }], payments: [pay("refund", "card", "5.00", `${D}T10:00:00`), pay("standard", "voucher", "5.00", `${D}T10:01:00`)] };
     const noLater = { order_key: "n", events: [{ event_key: "n", code: "REFUND", at: `${D}T11:00:00`, operator: null }], payments: [pay("standard", "card", "5.00", `${D}T10:59:00`)] };
     const unknown = { order_key: "u", events: [{ event_key: "u", code: "REFUND", at: null, operator: null }], payments: [pay("standard", "card", "5.00", `${D}T10:59:00`)] };
     const rowOnly = { order_key: "r", events: [{ event_key: "s", code: "SERCHG", at: `${D}T09:00:00`, operator: null }], payments: [pay("refund", "cash", "7.00", `${D}T09:05:00`)] };
     const day = { date: D, location_id: "A", state: "ready" as const, source: null, skipped: 0, orders: parseOrders([unknown, cardThenCard, noLater, mixed, cashThenSplit, rowOnly]).orders };
     const q = buildRefundQueue([day]);
-    expect(q.map((x) => `${x.order.order_key}:${x.category}`)).toEqual(["r:cash", "k1:cash", "m:mixed", "n:no_later", "u:unknown_timing", "k2:other"]);
+    expect(q.map((x) => `${x.order.order_key}:${x.category}`)).toEqual(["r:cash", "n:no_later", "k1:cash", "m:mixed", "u:unknown_timing", "k2:other"]);
     expect(q[0].event).toBeNull(); expect(q[0].flags).toContain("no_refund_event");
   });
   it("timeline keeps recorded order, flags shared or missing times, and links by event key", () => {
     const t = orderTimeline(one({ ...cashThenSplit, payments: [...cashThenSplit.payments, pay("standard", "cash", "1.00", null)] }));
     expect(t.map((x) => `${x.kind}:${x.at?.slice(11) ?? "none"}:${x.uncertain}`)).toEqual(["event:20:40:21:true", "payment:20:40:21:true", "payment:20:41:10:false", "payment:20:41:30:false", "payment:none:true"]);
     expect(ownerEventPath({ trading_date: D, location_id: "A", source_event_key: "a b" })).toBe(`/reports/owner-controls?date=${D}&loc=A&event=a%20b`);
+  });
+});
+
+describe("refund review redesign", () => {
+  const ev = (k: string, at: string | null, operator: string | null, code = "REFUND") => ({ event_key: k, code, at: at && `${D}T${at}`, operator });
+  const day = (orders: unknown[], loc = "A", date = D): OwnerDay => ({ date, location_id: loc, state: "ready", source: null, skipped: 0, orders: parseOrders(orders).orders });
+  const by = (q: ReturnType<typeof buildRefundQueue>, k: string) => q.find((x) => x.order.order_key === k)!;
+
+  it("flags high priority and unmatched only on clear grounds; tied or missing times stay uncertain", () => {
+    const q = buildRefundQueue([day([
+      cashThenSplit, cardThenCard,
+      { order_key: "cashOnly", events: [ev("c1", "09:00:00", "Till A")], payments: [pay("refund", "cash", "40.00", `${D}T09:00:00`)] },
+      { order_key: "cashBefore", events: [ev("c2", "10:00:00", "Till A")], payments: [pay("standard", "cash", "30.00", `${D}T09:50:00`), pay("refund", "card", "30.00", `${D}T10:00:00`)] },
+      { order_key: "cashDiff", events: [ev("c3", "11:00:00", "Till A")], payments: [pay("refund", "cash", "100.00", `${D}T11:00:00`), pay("standard", "card", "80.00", `${D}T11:02:00`)] },
+      { order_key: "cardNone", events: [ev("c4", "12:00:00", "Till A")], payments: [pay("refund", "card", "20.00", `${D}T12:00:00`)] },
+      { order_key: "tied", events: [ev("c5", "13:00:00", "Till A")], payments: [pay("refund", "cash", "60.00", `${D}T13:00:00`), pay("standard", "cash", "60.00", `${D}T13:00:00`)] },
+      { order_key: "noTime", events: [ev("c6", null, "Till A")], payments: [pay("refund", "cash", "60.00", null)] },
+    ])]);
+    const r = (k: string) => by(q, k).review;
+    expect(r("cashOnly")).toEqual({ cashInvolved: true, unmatched: true, uncertain: false, high: "cash_no_standard", outcome: "no_standard" });
+    expect(r("cashBefore")).toEqual({ cashInvolved: true, unmatched: true, uncertain: false, high: "cash_none_later", outcome: "none_later" });
+    expect(r("cashDiff")).toEqual({ cashInvolved: true, unmatched: false, uncertain: false, high: "cash_difference", outcome: "difference" });
+    expect(r("cardNone")).toEqual({ cashInvolved: false, unmatched: true, uncertain: false, high: null, outcome: "no_standard" });
+    expect(r("tied")).toEqual({ cashInvolved: true, unmatched: false, uncertain: true, high: null, outcome: "uncertain" });
+    expect(r("noTime").high).toBe("cash_no_standard"); // no standard payment at all, whatever the time
+    expect(r("k1")).toEqual({ cashInvolved: true, unmatched: false, uncertain: false, high: null, outcome: "same_total" });
+    expect(r("k2")).toEqual({ cashInvolved: false, unmatched: false, uncertain: false, high: null, outcome: "difference" });
+    const s = refundSummary(q);
+    expect([s.high, s.unmatched, s.uncertain]).toEqual([4, 4, 1]);
+    expect(q.slice(0, 4).every((x) => x.review.high)).toBe(true);
+  });
+
+  it("counts refund-marked rows once per order, split by method, without the original sale amount", () => {
+    const q = buildRefundQueue([day([
+      { order_key: "twice", events: [ev("t1", "09:00:00", "Till A"), ev("t2", "09:05:00", "Till B")], payments: [pay("refund", "cash", "50.00", `${D}T09:00:00`)] },
+      { order_key: "split", events: [ev("s1", "10:00:00", "Till A")], payments: [pay("refund", "cash", "-30.00", `${D}T10:00:00`), pay("refund", "card", "20.00", `${D}T10:00:01`)] },
+      { order_key: "unk", events: [ev("u1", "11:00:00", null)], payments: [pay("refund", "cheque", null, `${D}T11:00:00`), pay("refund", "voucher", "5.00", `${D}T11:00:00`)] },
+      { order_key: "payOnly", events: [ev("x", "12:00:00", "Till A", "SERCHG")], payments: [pay("refund", "card", "7.00", `${D}T12:01:00`)] },
+      { order_key: "eventOnly", events: [ev("e1", "13:00:00", "Till A")], payments: [pay("standard", "card", "9.00", `${D}T12:00:00`)] },
+    ])]);
+    const s = refundSummary(q);
+    expect([s.entries, s.events, s.paymentOnly, s.orders, s.ordersWithoutRow]).toEqual([6, 5, 1, 5, 1]);
+    expect(s.refund.total).toEqual({ count: 6, cents: 5000 + 3000 + 2000 + 500 + 700, noAmount: 1 });
+    expect(s.refund.byMethod.cash).toEqual({ count: 2, cents: 8000, noAmount: 0 });
+    expect(s.refund.byMethod.card.cents).toBe(2700);
+    expect(s.refund.byMethod.voucher.cents).toBe(500);
+    expect(s.refund.byMethod.unknown).toEqual({ count: 1, cents: 0, noAmount: 1 });
+    expect(by(q, "eventOnly").refund.total.count).toBe(0); // unavailable, not a zero amount
+  });
+
+  it("attributes each order's amount to at most one till login and keeps payment-only and missing logins apart", () => {
+    const q = buildRefundQueue([
+      day([
+        { order_key: "twice", events: [ev("t1", "09:00:00", "Till A"), ev("t2", "09:05:00", "Till B")], payments: [pay("refund", "cash", "50.00", `${D}T09:00:00`)] },
+        { order_key: "sameTwice", events: [ev("a1", "10:00:00", "Till A"), ev("a2", "10:05:00", "Till A")], payments: [pay("refund", "card", "20.00", `${D}T10:00:00`)] },
+        { order_key: "nologin", events: [ev("n1", "11:00:00", null)], payments: [pay("refund", "card", "3.00", `${D}T11:00:00`)] },
+        { order_key: "payOnly", events: [], payments: [pay("refund", "cash", "7.00", `${D}T12:01:00`, "Till A")] },
+      ]),
+      day([{ order_key: "other", events: [ev("o1", "09:00:00", "Till A")], payments: [pay("refund", "card", "1.00", `${D}T09:00:00`)] }], "B"),
+    ]);
+    const { rows, shared } = refundStaffSummary(q);
+    const row = (k: string) => rows.find((r) => r.key === k)!;
+    expect(rows.map((r) => r.key).sort()).toEqual(["A|login:Till A", "A|login:Till B", "A|~missing", "A|~payment_only", "B|login:Till A"]);
+    expect([row("A|login:Till A").entries, row("A|login:Till A").orders, row("A|login:Till A").refund.total.cents, row("A|login:Till A").sharedOrders]).toEqual([3, 1, 2000, 1]);
+    expect([row("A|login:Till B").entries, row("A|login:Till B").refund.total.count, row("A|login:Till B").sharedOrders]).toEqual([1, 0, 1]);
+    expect(row("A|~payment_only").refund.total.cents).toBe(700); expect(row("A|~payment_only").kind).toBe("payment_only");
+    expect(row("A|~missing").login).toBeNull();
+    expect(row("B|login:Till A").refund.total.cents).toBe(100); // same login name at another location is a different row
+    expect([shared.orders, shared.refund.total.cents]).toEqual([1, 5000]);
+    const attributed = rows.reduce((a, r) => a + r.refund.total.cents, 0) + shared.refund.total.cents;
+    expect(attributed).toBe(refundSummary(q).refund.total.cents); // nothing counted twice
+  });
+
+  it("days without payment detail add no entries, and tied times are reported once per timestamp", () => {
+    const pending: OwnerDay = { date: D, location_id: "A", state: "pending", source: null, skipped: 0, orders: parseOrders([cashThenSplit]).orders };
+    const s = refundSummary(buildRefundQueue([pending]));
+    expect([s.entries, s.refund.total.count]).toEqual([0, 0]);
+    const w = timelineWarnings(orderTimeline(one({ ...cashThenSplit, payments: [...cashThenSplit.payments, pay("standard", "cash", "1.00", `${D}T20:40:21`), pay("other", "card", "1.00", null)] })));
+    expect(w).toEqual({ ties: [{ at: `${D}T20:40:21`, count: 3 }], noTime: 1 });
   });
 });

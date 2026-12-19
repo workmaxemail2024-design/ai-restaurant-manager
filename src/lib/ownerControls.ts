@@ -171,8 +171,51 @@ export const eventLabel = (code: string) => EVENT_CODE_LABEL[code] ?? `Till even
 export const STATUS_LABEL: Record<PayStatus, string> = { standard: "Standard payment", refund: "Marked refund (till record)", other: "Other payment record" };
 export const METHOD_LABEL: Record<PayMethod, string> = { cash: "Cash", card: "Card", voucher: "Voucher", unknown: "Method unknown" };
 
-export interface RefundItem { id: string; date: string; location_id: string; order: PaymentOrder; event: OrderEvent | null; flags: RefundFlag[]; category: RefundCategory; comparison: Comparison }
-/** Review queue: one item per refund event, plus one per order that has refund-status rows but no refund event. Cash-involved first. */
+/** Refund-status payment rows of ONE order, as absolute values, split by method. The journal's original sale amount is never added. */
+export interface RefundMoney { total: Bucket; byMethod: Record<PayMethod, Bucket> }
+const emptyMoney = (): RefundMoney => ({ total: bucket(), byMethod: { cash: bucket(), card: bucket(), voucher: bucket(), unknown: bucket() } });
+const addMoney = (into: RefundMoney, m: RefundMoney) => {
+  into.total = sumBuckets([into.total, m.total]);
+  (Object.keys(into.byMethod) as PayMethod[]).forEach((k) => { into.byMethod[k] = sumBuckets([into.byMethod[k], m.byMethod[k]]); });
+};
+export function refundMarked(order: PaymentOrder): RefundMoney {
+  const m = emptyMoney();
+  for (const p of order.payments) if (p.status === "refund") { const c = p.cents == null ? null : Math.abs(p.cents); add(m.total, c); add(m.byMethod[p.method], c); }
+  return m;
+}
+
+export type Outcome = "no_standard" | "none_later" | "uncertain" | "same_total" | "difference" | "not_compared";
+export const OUTCOME_LABEL: Record<Outcome, string> = {
+  no_standard: "No standard payment on this order", none_later: "No standard payment after the refund record", uncertain: "Timing uncertain — not compared",
+  same_total: "Later standard payments on this order total the same amount", difference: "Difference against later payments — review", not_compared: "Later payment recorded — not compared",
+};
+export type HighReason = "cash_no_standard" | "cash_none_later" | "cash_difference";
+export const HIGH_REASON_LABEL: Record<HighReason, string> = {
+  cash_no_standard: "Cash involved and no standard payment on this order", cash_none_later: "Cash involved and no standard payment after the refund record",
+  cash_difference: "Cash involved and a difference against later payments",
+};
+export interface Review { cashInvolved: boolean; unmatched: boolean; uncertain: boolean; high: HighReason | null; outcome: Outcome }
+/**
+ * Review standing of one entry. Unmatched = the order has no standard payment at all, or definitely none after the refund record;
+ * uncertain timing is never unmatched. High priority = cash involved and unmatched, or cash involved and an unambiguous non-zero difference.
+ * These are prompts to check paperwork — never a statement that cash left the till.
+ */
+export function reviewRefund(order: PaymentOrder, flags: RefundFlag[], cmp: Comparison): Review {
+  const noStd = !order.payments.some((p) => p.status === "standard"), noneLater = flags.includes("no_later_payment");
+  const cashInvolved = flags.some((f) => f.startsWith("cash_")), unmatched = noStd || noneLater;
+  const uncertain = !unmatched && flags.includes("unknown_timing");
+  const diff = cmp.comparable && cmp.differenceCents !== 0;
+  const high: HighReason | null = !cashInvolved ? null : noStd ? "cash_no_standard" : noneLater ? "cash_none_later" : diff ? "cash_difference" : null;
+  const outcome: Outcome = noStd ? "no_standard" : noneLater ? "none_later" : cmp.comparable ? (diff ? "difference" : "same_total") : uncertain ? "uncertain" : "not_compared";
+  return { cashInvolved, unmatched, uncertain, high, outcome };
+}
+
+export interface RefundItem {
+  id: string; date: string; location_id: string; order: PaymentOrder; event: OrderEvent | null; flags: RefundFlag[]; category: RefundCategory; comparison: Comparison;
+  /** Unique per location + day + order: amounts are counted once per orderId, however many refund events the order has. */
+  orderId: string; refund: RefundMoney; refundEvents: number; review: Review;
+}
+/** Review queue: one item per refund event, plus one per order that has refund-status rows but no refund event. High priority first, then unmatched, then cash-involved. */
 export function buildRefundQueue(days: OwnerDay[]): RefundItem[] {
   const out: RefundItem[] = [];
   for (const d of days) if (d.state === "ready") for (const order of d.orders) {
@@ -180,10 +223,70 @@ export function buildRefundQueue(days: OwnerDay[]): RefundItem[] {
     const list: (OrderEvent | null)[] = evs.length ? evs : order.payments.some((p) => p.status === "refund") ? [null] : [];
     list.forEach((event, i) => {
       const flags = refundFlags(order, event);
-      out.push({ id: `${d.location_id}|${d.date}|${order.order_key}|${event?.event_key ?? i}`, date: d.date, location_id: d.location_id, order, event, flags, category: refundCategory(flags), comparison: compareRefund(order) });
+      const comparison = compareRefund(order), orderId = `${d.location_id}|${d.date}|${order.order_key}`;
+      out.push({ id: `${orderId}|${event?.event_key ?? i}`, date: d.date, location_id: d.location_id, order, event, flags, category: refundCategory(flags), comparison,
+        orderId, refund: refundMarked(order), refundEvents: evs.length, review: reviewRefund(order, flags, comparison) });
     });
   }
-  return out.sort((a, b) => CATEGORY_ORDER.indexOf(a.category) - CATEGORY_ORDER.indexOf(b.category) || b.date.localeCompare(a.date) || (a.event?.at ?? "~").localeCompare(b.event?.at ?? "~") || a.id.localeCompare(b.id));
+  return out.sort((a, b) => Number(!!b.review.high) - Number(!!a.review.high) || Number(b.review.unmatched) - Number(a.review.unmatched) || CATEGORY_ORDER.indexOf(a.category) - CATEGORY_ORDER.indexOf(b.category) || b.date.localeCompare(a.date) || (a.event?.at ?? "~").localeCompare(b.event?.at ?? "~") || a.id.localeCompare(b.id));
+}
+
+export interface RefundSummary {
+  entries: number; events: number; paymentOnly: number; orders: number; ordersWithoutRow: number;
+  refund: RefundMoney; high: number; unmatched: number; uncertain: number; cashInvolved: number;
+}
+/** Headline figures. entries = explicit REFUND events + orders with refund-marked rows only; money is taken once per order. */
+export function refundSummary(queue: RefundItem[]): RefundSummary {
+  const s: RefundSummary = { entries: queue.length, events: 0, paymentOnly: 0, orders: 0, ordersWithoutRow: 0, refund: emptyMoney(), high: 0, unmatched: 0, uncertain: 0, cashInvolved: 0 };
+  const seen = new Set<string>();
+  for (const q of queue) {
+    if (q.event) s.events++; else s.paymentOnly++;
+    if (q.review.high) s.high++; if (q.review.unmatched) s.unmatched++; if (q.review.uncertain) s.uncertain++; if (q.review.cashInvolved) s.cashInvolved++;
+    if (seen.has(q.orderId)) continue;
+    seen.add(q.orderId); s.orders++; addMoney(s.refund, q.refund);
+    if (q.refund.total.count === 0) s.ordersWithoutRow++;
+  }
+  return s;
+}
+
+export type StaffKind = "login" | "missing" | "payment_only";
+export interface RefundStaffRow {
+  key: string; location_id: string; kind: StaffKind; login: string | null;
+  entries: number; cashInvolved: number; unmatched: number; high: number;
+  /** Refund-marked amounts of orders whose refund events all belong to this row. */
+  refund: RefundMoney; orders: number;
+  /** Orders also recorded under another login: their amount is given to nobody. */
+  sharedOrders: number;
+}
+/** Per location: the refund EVENT's login; a missing login and payment-only records stay in rows of their own. A login is not proof of a person. */
+export function refundStaffKey(q: Pick<RefundItem, "location_id" | "event">): string {
+  return `${q.location_id}|${!q.event ? "~payment_only" : q.event.operator ? `login:${q.event.operator}` : "~missing"}`;
+}
+export function refundStaffSummary(queue: RefundItem[]): { rows: RefundStaffRow[]; shared: { orders: number; refund: RefundMoney } } {
+  const rows = new Map<string, RefundStaffRow>(), byOrder = new Map<string, { keys: Set<string>; refund: RefundMoney }>();
+  for (const q of queue) {
+    const key = refundStaffKey(q);
+    let r = rows.get(key);
+    if (!r) rows.set(key, r = { key, location_id: q.location_id, kind: !q.event ? "payment_only" : q.event.operator ? "login" : "missing", login: q.event?.operator ?? null,
+      entries: 0, cashInvolved: 0, unmatched: 0, high: 0, refund: emptyMoney(), orders: 0, sharedOrders: 0 });
+    r.entries++; if (q.review.cashInvolved) r.cashInvolved++; if (q.review.unmatched) r.unmatched++; if (q.review.high) r.high++;
+    const o = byOrder.get(q.orderId) ?? { keys: new Set<string>(), refund: q.refund };
+    o.keys.add(key); byOrder.set(q.orderId, o);
+  }
+  const shared = { orders: 0, refund: emptyMoney() };
+  for (const o of byOrder.values()) {
+    if (o.keys.size === 1) { const r = rows.get([...o.keys][0])!; r.orders++; addMoney(r.refund, o.refund); }
+    else { shared.orders++; addMoney(shared.refund, o.refund); o.keys.forEach((k) => rows.get(k)!.sharedOrders++); }
+  }
+  const list = [...rows.values()].sort((a, b) => b.high - a.high || b.unmatched - a.unmatched || b.entries - a.entries || a.key.localeCompare(b.key));
+  return { rows: list, shared };
+}
+
+/** Timeline cautions, one per shared timestamp instead of one per row. */
+export function timelineWarnings(t: TimelineEntry[]): { ties: { at: string; count: number }[]; noTime: number } {
+  const n = new Map<string, number>(); let noTime = 0;
+  for (const x of t) { if (!x.at) noTime++; else n.set(x.at, (n.get(x.at) ?? 0) + 1); }
+  return { ties: [...n].filter(([, c]) => c > 1).map(([at, count]) => ({ at, count })).sort((a, b) => a.at.localeCompare(b.at)), noTime };
 }
 
 /** The order that holds a given journal event key (`pos_exception_events.source_event_key`), within the allowed locations. */
