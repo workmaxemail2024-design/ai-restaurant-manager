@@ -5,8 +5,8 @@ import sys
 import urllib.request
 import uuid
 from datetime import date, timedelta
-from sender import PROJECT_FUNCTION_URL, load_sender_config, sign_payload, previous_trading_date
-from staging import sha256, canonical_json
+from sender import PROJECT_FUNCTION_URL, load_sender_config, sign_payload
+import hashlib
 import re
 import time
 from decimal import Decimal
@@ -14,6 +14,19 @@ from datetime import datetime
 
 import connector as c
 from staging import get_final_journal
+
+def previous_trading_date():
+    from zoneinfo import ZoneInfo
+    return (datetime.now(ZoneInfo('Europe/Dublin')).date()-timedelta(days=1)).isoformat()
+
+
+def canonical_json(value):
+    return json.dumps(value,ensure_ascii=False,sort_keys=True,separators=(',',':'),allow_nan=False).encode('utf-8')
+
+
+def sha256(value):
+    return hashlib.sha256(canonical_json(value)).hexdigest()
+
 
 DAYS = [('02137','2026-11-28'),('02137','2026-12-17'),('01584','2026-12-15'),('02137','2026-12-02')]
 def stamp(node):
