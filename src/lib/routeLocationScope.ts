@@ -17,6 +17,7 @@ export const ROUTE_LOCATION_SCOPE: Record<string, RouteLocationScope> = {
   "/sales": "location",
   "/operations/documents": "location",
   "/reports": "location",
+  "/reports/owner-controls": "location",
   "/staff": "location",
   "/staff/shifts": "location",
   "/staff/attendance": "location",

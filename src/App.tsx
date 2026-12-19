@@ -24,6 +24,7 @@ import DishesPage from "./pages/DishesPage";
 import PurchaseOrdersPage from "./pages/PurchaseOrdersPage";
 import SalesPage from "./pages/SalesPage";
 import ReportsPage from "./pages/ReportsPage";
+import OwnerControlsPage from "./pages/OwnerControlsPage";
 import StaffPage from "./pages/StaffPage";
 import ShiftSchedulerPage from "./pages/ShiftSchedulerPage";
 import AttendancePage from "./pages/AttendancePage";
@@ -100,6 +101,7 @@ const App = () => (
               <Route path="/sales" element={<ProtectedRoute><SalesPage /></ProtectedRoute>} />
               <Route path="/operations/documents" element={<ProtectedRoute><DocumentsPage /></ProtectedRoute>} />
               <Route path="/reports" element={<ProtectedRoute><ReportsPage /></ProtectedRoute>} />
+              <Route path="/reports/owner-controls" element={<ProtectedRoute><OwnerControlsPage /></ProtectedRoute>} />
               {/* Staff Routes */}
               <Route path="/staff" element={<ProtectedRoute><StaffPage /></ProtectedRoute>} />
               <Route path="/staff/shifts" element={<ProtectedRoute><ShiftSchedulerPage /></ProtectedRoute>} />

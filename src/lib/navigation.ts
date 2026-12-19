@@ -102,6 +102,7 @@ export const NAV_SECTIONS: NavSection[] = [
       { label: 'Documents', path: '/operations/documents', icon: FileText, resource: 'purchase_orders', action: 'view' },
       { label: 'Sales', path: '/sales', icon: Receipt, resource: 'finance', action: 'view' },
       { label: 'Reports', path: '/reports', icon: BarChart3, resource: 'reports', action: 'view' },
+      { label: 'Owner Controls', path: '/reports/owner-controls', icon: Shield, resource: 'reports', action: 'view', ownerOnly: true },
     ],
   },
   {

@@ -1,3 +1,4 @@
+import { OwnerEventLink } from "@/components/reports/owner/OwnerEventLink";
 import { useMemo, useState, type ReactNode } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { ArrowLeft, ArrowUpDown, ChevronDown, Download } from "lucide-react";
@@ -80,6 +81,7 @@ function EventDetails({ event: e, locName, loadOrder }: { event: StaffEvent; loc
           <ol className="space-y-0.5">{[...o.history].sort((a, b) => a.event_index - b.event_index).map((h) => <li key={h.id}>{[h.date_text, h.time_text].filter(Boolean).join(" ") || "Time not recorded"} · {h.code || "Code not recorded"} · Till login: {h.operator || "Not recorded"} · {money(h.recorded_value)}</li>)}</ol></>}
       </div>
       : <p className="text-muted-foreground">No order journal was imported for this event, so the order number, who opened the order, item lines and reason are unknown.</p>}
+    <OwnerEventLink event={e} />
     <p className="text-xs text-muted-foreground">Event {e.id} · Source: {e.journal_filename || "journal"}</p>
   </div>;
 }

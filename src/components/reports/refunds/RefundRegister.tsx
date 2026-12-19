@@ -1,3 +1,4 @@
+import { OwnerEventLink } from "@/components/reports/owner/OwnerEventLink";
 import { useMemo, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { useReportEmailSource } from "@/components/reports/email/ReportEmailContext";
@@ -102,6 +103,7 @@ export function RefundRegister() {
         {rv && <div><dt className="inline">Review: </dt><dd className="inline text-foreground">{rv}</dd></div>}
       </dl>
       <p className="mt-1 text-xs text-muted-foreground">Amount refunded and refund method are not recorded in the journal. Source: {e.journal_filename || "journal"}</p>
+      <OwnerEventLink event={e} />
     </li>); })}</ul>;
 
   return <section className="space-y-3">

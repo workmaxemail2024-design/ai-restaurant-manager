@@ -1,3 +1,4 @@
+import { OwnerEventLink } from "@/components/reports/owner/OwnerEventLink";
 import { useMemo, useState, type ReactNode } from "react";
 import { useReportEmailSource } from "@/components/reports/email/ReportEmailContext";
 import { voidFields } from "../../../supabase/functions/_shared/reportEmail";
@@ -86,6 +87,7 @@ function CaseDetails({ event }: { event: Event }) {
   const F = ({ label, children, strong }: { label: string; children: ReactNode; strong?: boolean }) =>
     <div className="min-w-0"><dt className="text-xs text-muted-foreground">{label}</dt><dd className={cn("break-words", strong && "font-semibold")}>{children}</dd></div>;
   return <div className="space-y-3 border-t p-3">
+    <OwnerEventLink event={event} />
     {detail.isError ? <p role="alert">Could not load order details.</p> : detail.isLoading ? <p>Checking order details…</p> : <>
       <dl className="grid grid-cols-1 gap-3 rounded-lg border-2 border-primary/40 bg-primary/5 p-3 sm:grid-cols-2 lg:grid-cols-3" aria-label="Void details">
         <F label="Trading date">{formatOrdinalDate(event.trading_date, true)}</F>

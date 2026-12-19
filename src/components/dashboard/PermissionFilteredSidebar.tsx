@@ -181,7 +181,7 @@ export function PermissionFilteredSidebar({ className }: { className?: string })
               {section.items.map((item) => {
                 const itemBadge = item.path === '/reservations' && pendingCount > 0 ? pendingCount : undefined;
                 const isActive = location.pathname === item.path ||
-                  (item.path !== '/' && location.pathname.startsWith(item.path + '/'));
+                  (item.path !== '/' && location.pathname.startsWith(item.path + '/') && !section.items.some((other) => other.path === location.pathname));
                 return (
                   <NavButton
                     key={item.path}
