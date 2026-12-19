@@ -74,7 +74,7 @@ export default function OwnerControlsPage() {
     </div>
     {q.isLoading && <p role="status" className="text-sm">Loading payment detail{progress[1] ? ` — ${progress[0]} of ${progress[1]} days` : ""}…</p>}
     {q.isError && <div role="alert" className="space-y-2 rounded-lg border border-destructive p-3 text-sm"><p>Payment detail could not be loaded, so nothing is shown rather than zeros.</p><Button variant="outline" className="min-h-11" onClick={() => q.refetch()}>Try again</Button></div>}
-    {q.data && <OwnerControlsView
+    {q.data && <OwnerControlsView key={`${start}|${end}|${selectedLocationId ?? "all"}`}
       days={days} journalEvents={journalEvents} locations={locations} rangeLabel={formatOrdinalRange(start, end)} detailState={q.data.pay.detailState}
       focus={focus} onClearFocus={() => setParam({ event: null, loc: null, date: null })}
       view={view} onView={(v) => setParam({ view: v === "refunds" ? null : v })}
