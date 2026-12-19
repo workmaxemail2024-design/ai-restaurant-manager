@@ -1,5 +1,5 @@
 /**
- * Shift cash check (pure, local only — nothing is saved). Blank = unknown, never zero; a result is shown only when every input it needs is known.
+ * Shift cash check maths (pure). Blank = unknown, never zero; a result is shown only when every input it needs is known.
  * Expected drawer = float + cash receipts + pay-ins − payouts − refunds actually paid from the drawer − safe drops.
  * Short/over = counted − expected. Expected bag = closing count − retained float + drops put in the same bag.
  */
@@ -17,12 +17,22 @@ export const CASH_FIELD_LABEL: Record<Exclude<keyof CashCheckInputs, "bankMatche
 };
 type Field = keyof typeof CASH_FIELD_LABEL;
 
-/** "1,234.50" or "€120" → cents. Blank → null (unknown). Anything else, or a negative, is invalid. */
+export const MAX_CENTS = 9999999999; // €99,999,999.99
+/**
+ * Text → cents. Blank → null (unknown). Accepts 1234.5, 1,234.50, a decimal comma (123,45) and 1.234,56.
+ * A comma is never silently dropped: "123,45" is €123.45, not €12,345. Anything ambiguous, negative or above €99,999,999.99 is invalid.
+ */
 export function parseAmount(text: string): { cents: number | null; invalid: boolean } {
-  const s = text.replace(/[€\s,]/g, "");
+  const s = text.replace(/[€\s]/g, "");
   if (!s) return { cents: null, invalid: false };
-  if (!/^\d+(\.\d{1,2})?$/.test(s)) return { cents: null, invalid: true };
-  return { cents: Math.round(Number(s) * 100), invalid: false };
+  let n: string | null = null;
+  if (/^\d+(\.\d{1,2})?$/.test(s)) n = s;
+  else if (/^\d+,\d{1,2}$/.test(s)) n = s.replace(",", ".");
+  else if (/^\d{1,3}(,\d{3})+(\.\d{1,2})?$/.test(s)) n = s.replace(/,/g, "");
+  else if (/^\d{1,3}(\.\d{3})+,\d{1,2}$/.test(s)) n = s.replace(/\./g, "").replace(",", ".");
+  if (n == null) return { cents: null, invalid: true };
+  const cents = Math.round(Number(n) * 100);
+  return cents > MAX_CENTS ? { cents: null, invalid: true } : { cents, invalid: false };
 }
 
 export interface CashCheckResult {

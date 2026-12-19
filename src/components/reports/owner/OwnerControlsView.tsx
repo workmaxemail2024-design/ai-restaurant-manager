@@ -171,7 +171,7 @@ export function OwnerControlsView(p: {
   const totals = readyDays.map((d) => dailyTotals(d.orders));
   const missing = p.days.length - counts.ready, none = counts.ready === 0;
   const partial = missing > 0 && !none ? `Partial: ${counts.ready} of ${p.days.length} location-days` : null;
-  const tabs: [OwnerView, string][] = [["refunds", "Refund review"], ["payments", "Daily payments"], ["cash", "Shift cash check"]];
+  const tabs: [OwnerView, string][] = [["refunds", "Refund review"], ["payments", "Daily payments"], ["cash", "Cash sheets"]];
   const moneyCard = (label: string, b: Bucket) => <Stat label={label} value={none ? "Unavailable" : markedText(b, "€0.00")}
     sub={none ? "No payment detail loaded" : <>{b.count ? plural(b.count, "till row") : "No such rows in the covered days"}{markedNote(b) ? ` · ${markedNote(b)}` : ""}{partial ? ` · ${partial}` : ""}</>} />;
 
