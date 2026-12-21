@@ -19,7 +19,7 @@ import owner_payments as op
 
 STORE='02136'
 SAMPLE='0119 0413 0525 1022 1109 1121 1210 1213 1214 1216 1217 1218 1219'.split()
-SERVICES={'eat':'dine_in','del':'delivery','col':'collection'}
+SERVICES={'eat':'dine_in','del':'delivery','col':'collection','take':'takeaway'}
 def tag(v):
     return re.sub(r'[ ._-]','',v.strip().lower())
 
