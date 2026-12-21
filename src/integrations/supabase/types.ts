@@ -1933,6 +1933,52 @@ export type Database = {
           },
         ]
       }
+      owner_cash_sheet_versions: {
+        Row: {
+          created_at: string
+          created_by: string
+          location_id: string
+          restaurant_id: string
+          revision: number
+          sheet: NonNullable<Json>
+          trading_date: string
+        }
+        ComputedFields: never
+        Insert: {
+          created_at?: string
+          created_by?: string
+          location_id: string
+          restaurant_id: string
+          revision: number
+          sheet: NonNullable<Json>
+          trading_date: string
+        }
+        Update: {
+          created_at?: string
+          created_by?: string
+          location_id?: string
+          restaurant_id?: string
+          revision?: number
+          sheet?: NonNullable<Json>
+          trading_date?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "owner_cash_sheet_versions_location_id_fkey"
+            columns: ["location_id"]
+            isOneToOne: false
+            referencedRelation: "locations"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "owner_cash_sheet_versions_restaurant_id_fkey"
+            columns: ["restaurant_id"]
+            isOneToOne: false
+            referencedRelation: "restaurants"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
       pos_captiva_daily_approvals: {
         Row: {
           approval_note: string
