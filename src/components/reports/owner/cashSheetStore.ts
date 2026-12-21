@@ -30,3 +30,20 @@ export async function saveSheetVersion(rid: string, loc: string, date: string, r
   if (r.error) throw r.error;
   return r.data as SheetVersion;
 }
+
+/** Every revision for the given locations between two trading dates (inclusive), all pages. Read-only. */
+export async function loadRangeSheets(rid: string, locationIds: string[], start: string, end: string): Promise<MonthSheets> {
+  const rows: SheetVersion[] = [];
+  if (!locationIds.length) return { rows, state: "ok" };
+  for (let o = 0; ; o += 1000) {
+    const r = await versions().select(COLS).eq("restaurant_id", rid).in("location_id", locationIds).gte("trading_date", start).lte("trading_date", end)
+      .order("trading_date").order("location_id").order("revision").range(o, o + 999);
+    if (r.error) {
+      const f = saveFailure(r.error);
+      if (f === "not_available" || f === "not_allowed") return { rows: [], state: f };
+      throw r.error;
+    }
+    rows.push(...(r.data as SheetVersion[])); if (r.data.length < 1000) break;
+  }
+  return { rows, state: "ok" };
+}

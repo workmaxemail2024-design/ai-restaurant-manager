@@ -166,7 +166,7 @@ export function orderTimeline(order: PaymentOrder): TimelineEntry[] {
     .sort((a, b) => (a.x.at ? 0 : 1) - (b.x.at ? 0 : 1) || (a.x.at ?? "").localeCompare(b.x.at ?? "") || a.i - b.i).map((v) => v.x);
 }
 
-export const EVENT_CODE_LABEL: Record<string, string> = { REFUND: "Refund recorded", VOID: "Void recorded", REMITEMS: "Items removed", SERCHG: "Service charge activity" };
+export const EVENT_CODE_LABEL: Record<string, string> = { REFUND: "Refund recorded", VOID: "Void recorded", REMITEMS: "Items removed", SERCHG: "Service charge activity", RECALL: "Order recalled" };
 export const eventLabel = (code: string) => EVENT_CODE_LABEL[code] ?? `Till event (${code})`;
 export const STATUS_LABEL: Record<PayStatus, string> = { standard: "Standard payment", refund: "Marked refund (till record)", other: "Other payment record" };
 export const METHOD_LABEL: Record<PayMethod, string> = { cash: "Cash", card: "Card", voucher: "Voucher", unknown: "Method unknown" };

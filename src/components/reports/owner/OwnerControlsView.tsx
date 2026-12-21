@@ -10,7 +10,7 @@ import {
 } from "@/lib/ownerControls";
 import { cn } from "@/lib/utils";
 
-export type OwnerView = "refunds" | "payments" | "cash";
+export type OwnerView = "refunds" | "payments" | "cash" | "checks";
 export interface JournalEvent { id: string; location_id: string; trading_date: string; source_event_key: string; event_code: string; source_time_text: string | null; source_operator: string | null; original_amount: number | null }
 export interface OwnerFocus { event: string; loc: string | null; date: string | null }
 const PAGE = 25, STAFF_SHOWN = 6;
@@ -73,12 +73,12 @@ function OrderDetail({ order, day, highlightKey, journal, item }: { order: Payme
     <div className="space-y-1.5 rounded-lg bg-muted p-3">
       <h4 className="font-semibold">Payment summary</h4>
       <p>{ref.length ? <>The till marked <strong>{markedText(marked.total, "")}</strong> as refund on this order{marked.total.noAmount && marked.total.noAmount < marked.total.count ? ` (${markedNote(marked.total)})` : ""}: {ref.map((p) => payText(p, day)).join("; ")}.</>
-        : "No payment row is marked refund on this order — the refund is a till event only, so no refund amount is shown."}</p>
+        : evs.length ? "No payment row is marked refund on this order — the refund is a till event only, so no refund amount is shown." : "No refund is recorded on this order."}</p>
       <p>{std.length ? `Standard payments on this order: ${std.map((p) => payText(p, day)).join("; ")}.` : "No standard payment is recorded on this order."}{other.length ? ` ${plural(other.length, "other payment record")} also on the order.` : ""}</p>
       {evs.length > 1 && <p>This order has {evs.length} refund events. The amount belongs to the order as a whole and is counted once.</p>}
-      <p>{cmp.comparable
+      {(evs.length > 0 || ref.length > 0) && <p>{cmp.comparable
         ? <>After the refund record, {plural(cmp.laterCount, "standard payment")} total <strong>{eur(cmp.laterCents)}</strong> against <strong>{eur(cmp.refundCents)}</strong> marked refund — {cmp.differenceCents === 0 ? "the same amount." : <>difference <strong>{signed(cmp.differenceCents)}</strong>.</>}</>
-        : "reason" in cmp ? cmp.reason : ""}</p>
+        : "reason" in cmp ? cmp.reason : ""}</p>}
       {item?.review.high && <p><Tag tone="high">High priority</Tag> <span className="font-medium">{HIGH_REASON_LABEL[item.review.high]}.</span></p>}
       <p className="text-xs text-muted-foreground">For review only. A row marked refund is a till record — not a confirmed payout, cash handed over or a loss — and a difference is not a finding. Check the receipt and card slip.</p>
     </div>
@@ -133,7 +133,7 @@ function StaffCard({ r, locName, active, onPick }: { r: RefundStaffRow; locName:
 export function OwnerControlsView(p: {
   days: OwnerDay[]; journalEvents: JournalEvent[]; locations: { id: string; name: string }[]; rangeLabel: string;
   detailState: "ok" | "not_available" | "not_authorised"; focus: OwnerFocus | null; onClearFocus: () => void;
-  view: OwnerView; onView: (v: OwnerView) => void; cashCheck: ReactNode;
+  view: OwnerView; onView: (v: OwnerView) => void; cashCheck: ReactNode; checks?: ReactNode;
 }) {
   const locName = (id: string) => p.locations.find((l) => l.id === id)?.name ?? "Location";
   const [cat, setCat] = useState<RefundCategory | "all">("all");
@@ -171,7 +171,7 @@ export function OwnerControlsView(p: {
   const totals = readyDays.map((d) => dailyTotals(d.orders));
   const missing = p.days.length - counts.ready, none = counts.ready === 0;
   const partial = missing > 0 && !none ? `Partial: ${counts.ready} of ${p.days.length} location-days` : null;
-  const tabs: [OwnerView, string][] = [["refunds", "Refund review"], ["payments", "Daily payments"], ["cash", "Cash sheets"]];
+  const tabs: [OwnerView, string][] = [["checks", "Daily checks"], ["refunds", "Refund review"], ["payments", "Daily payments"], ["cash", "Cash sheets"]];
   const moneyCard = (label: string, b: Bucket) => <Stat label={label} value={none ? "Unavailable" : markedText(b, "€0.00")}
     sub={none ? "No payment detail loaded" : <>{b.count ? plural(b.count, "till row") : "No such rows in the covered days"}{markedNote(b) ? ` · ${markedNote(b)}` : ""}{partial ? ` · ${partial}` : ""}</>} />;
 
@@ -318,6 +318,7 @@ export function OwnerControlsView(p: {
           <li key={e.id}>{formatOrdinalDate(e.trading_date, true)} · {e.source_time_text ?? "time not recorded"} · {locName(e.location_id)} · {e.source_operator ?? "login not recorded"} — {st && st !== "ready" ? DAY_STATE_LABEL[st] : "Not found in that day's payment detail"}</li>); })}</ul></>}
     </details>}
 
+    {p.view === "checks" && p.checks}
     {p.view === "cash" && p.cashCheck}
   </div>;
 }

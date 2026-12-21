@@ -1,3 +1,4 @@
+import { OwnerDayCheckLink } from "@/components/reports/owner/OwnerEventLink";
 import { useMemo, useState, type ReactNode } from "react";
 import { useNavigate, useSearchParams } from "react-router-dom";
 import { AlertTriangle, ChevronDown, ChevronRight, Info } from "lucide-react";
@@ -90,6 +91,7 @@ function DayRow({ day, locationName, showLocation, renderDay, onReviewDay }: { d
       <Compare day={day} />
       <div className="flex flex-wrap items-center gap-2">
         {onReviewDay && <Button type="button" variant="outline" size="sm" className="h-10" onClick={() => onReviewDay(day.date)}>Review this day in Reports</Button>}
+        <OwnerDayCheckLink locationId={day.locationId} date={day.date} />
         <span className="text-[11px] text-muted-foreground">Net sales, VAT, covers and labour stay with the posted records in Reports.</span>
       </div>
       {renderDay && day.locationId && <div>{renderDay(day)}</div>}
