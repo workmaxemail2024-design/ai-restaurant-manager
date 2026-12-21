@@ -136,6 +136,8 @@ export interface OperationalSalesViewProps {
   renderDay?: (day: OperationalDay) => ReactNode;
   /** Day list starts open (Sales) or closed (Reports). */
   daysOpen?: boolean;
+  /** Sales-only supplemental classification, never included in any total. */
+  afterTotals?: ReactNode;
   data: OperationalSalesLoad | undefined;
   isLoading: boolean;
   isError: boolean;
@@ -158,7 +160,7 @@ export function OperationalSalesPanel({ locationId, ...props }: Omit<Operational
     onReviewDay={(date) => { setCustomRange(date, date); navigate("/reports"); }} />;
 }
 
-export function OperationalSalesView({ start, end, title = "Daily sales", byMonth, renderDay, daysOpen = false, data, isLoading, isError, initialFilter, onReviewDay }: OperationalSalesViewProps) {
+export function OperationalSalesView({ start, end, title = "Daily sales", byMonth, renderDay, daysOpen = false, afterTotals, data, isLoading, isError, initialFilter, onReviewDay }: OperationalSalesViewProps) {
   const [filter, setFilter] = useState<OperationalFilter>(initialFilter ?? "all");
   const [month, setMonth] = useState<string | null>(null);
   const [open, setOpen] = useState(daysOpen || (!!initialFilter && initialFilter !== "all"));
@@ -193,6 +195,7 @@ export function OperationalSalesView({ start, end, title = "Daily sales", byMont
           <Tile label="Average order" value={aovText(s)} note={s.aov == null ? "Needs sales and orders on the same day" : s.aovPartial ? `Weighted over ${s.aovDays} of ${s.grossDays} days` : "Weighted across all days with sales"} />
           <Tile label="Posted to the books" value={s.postedGross == null ? "Nothing posted" : formatCurrency(s.postedGross)} note={`${s.postedDays} of ${s.grossDays} days with sales · the only revenue used for P&L and exports`} />
         </div>
+        {afterTotals}
 
         {s.provisionalDays > 0 && <p className="flex items-start gap-2 rounded-md border border-border bg-secondary/40 px-3 py-2 text-xs text-muted-foreground">
           <Info className="mt-0.5 h-3.5 w-3.5 shrink-0" />

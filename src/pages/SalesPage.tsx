@@ -16,6 +16,8 @@ import { formatCurrency } from "@/lib/currency";
 import { DataWarningBanner } from "@/components/common/DataWarningBanner";
 import { DateRangeSelector } from "@/components/DateRangeSelector";
 import { OperationalSalesPanel } from "@/components/sales/OperationalSalesPanel";
+import { GpfOrderBreakdown } from "@/components/sales/GpfOrderBreakdown";
+import { isGpfLocation } from "@/components/sales/gpfBreakdownModel";
 import { DayProductsSold, RangeProductsSold } from "@/components/sales/SalesProducts";
 import { formatOrdinalDate, formatOrdinalRange } from "@/lib/ordinalDate";
 
@@ -89,6 +91,7 @@ export default function SalesPage() {
 
     <div className="space-y-5">
       <OperationalSalesPanel start={startDate} end={endDate} locationId={selectedLocationId} daysOpen
+        afterTotals={isGpfLocation(selectedLocationId, locations) ? <GpfOrderBreakdown start={startDate} end={endDate} locationId={selectedLocationId!} /> : undefined}
         renderDay={(day) => day.locationId ? <DayProductsSold date={day.date} locationId={day.locationId} /> : null} />
       <RangeProductsSold start={startDate} end={endDate} />
     </div>
