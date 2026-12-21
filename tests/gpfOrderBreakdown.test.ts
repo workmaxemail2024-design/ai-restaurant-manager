@@ -20,9 +20,24 @@ describe("GPF-only, read-only order classification", () => {
   test("mutually exclusive sources count once; unknown included; operational totals remain unchanged", () => {
     const operational = days(), before = JSON.stringify(operational), result = build([row()], operational);
     expect(result).toMatchObject({ covered: 1, selected: 3, orders: 4, cents: 4000, uncoveredOrders: 6, uncoveredCents: 6000, unknownGrossDays: 1, unknownOrdersDays: 1 });
-    expect(result.totals.map(t => [t.service, t.orders, t.cents])).toEqual([["dine_in", 2, 2000], ["collection", 0, 0], ["delivery", 1, 1500], ["unknown", 1, 500]]);
-    expect(result.totals[2].providers.map(p => p.provider)).toEqual(["just_eat"]);
+    expect(result.totals.map(t => [t.service, t.orders, t.cents])).toEqual([["dine_in", 2, 2000], ["takeaway", 0, 0], ["collection", 0, 0], ["delivery", 1, 1500], ["unknown", 1, 500]]);
+    expect(result.totals.find(t => t.service === "delivery")!.providers.map(p => p.provider)).toEqual(["just_eat"]);
     expect(JSON.stringify(operational)).toBe(before);
+  });
+  test("takeaway, collection and unknown stay separate with provider detail and one reconciled total", () => {
+    const breakdown = [
+      { service: "takeaway", provider: "unknown", orders: 2, cents: 1800 },
+      { service: "takeaway", provider: "other_online", orders: 1, cents: 700 },
+      { service: "collection", provider: "website", orders: 1, cents: 1000 },
+      { service: "unknown", provider: "unknown", orders: 1, cents: 500 },
+    ];
+    const operational = days().map(d => d.date === start ? { ...d, orders: 5, captivaOrders: 5 } : d);
+    const result = build([row({ official_orders: 5, breakdown })], operational);
+    expect(result).toMatchObject({ covered: 1, orders: 5, cents: 4000 });
+    expect(result.totals.map(t => [t.service, t.orders, t.cents])).toEqual([["dine_in", 0, 0], ["takeaway", 3, 2500], ["collection", 1, 1000], ["delivery", 0, 0], ["unknown", 1, 500]]);
+    expect(result.totals.find(t => t.service === "takeaway")!.providers).toEqual(breakdown.slice(0, 2));
+    expect(build([row({ official_orders: 5, breakdown })]).covered).toBe(0);
+    expect(build([row({ official_orders: 5, breakdown }), row({ official_orders: 5, breakdown })], operational).covered).toBe(0);
   });
   test("real zero is covered; absent day stays unknown", () => {
     const zero = row({ official_orders: 0, official_gross: 0, breakdown: [] });

@@ -46,6 +46,7 @@ export function GpfOrderBreakdownView({ data, loading = false, error = false, aw
       <span className="text-xs text-muted-foreground">Gourmet Pizza Factory</span>
     </div>
     <p className="mt-1 text-xs text-muted-foreground">A breakdown of the sales above, not additional revenue. Captiva figures remain provisional.</p>
+    <p className="mt-1 text-xs text-muted-foreground">Takeaway and Collection are separate Captiva order types (TAKE and COL).</p>
     {error ? <div role="alert" className="mt-3 text-sm"><p>Order detail could not be loaded. No breakdown amounts are shown; missing detail is not zero.</p><Button variant="outline" size="sm" className="mt-2" onClick={onRetry}>Try again</Button></div>
       : loading || !data ? <p className="mt-3 text-sm text-muted-foreground">Loading order detail…</p>
       : <>

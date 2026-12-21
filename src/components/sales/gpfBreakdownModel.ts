@@ -1,10 +1,10 @@
 import { eachDate, type OperationalDay } from "@/lib/operationalSales";
 
-export const SERVICES = ["dine_in", "collection", "delivery", "unknown"] as const;
+export const SERVICES = ["dine_in", "takeaway", "collection", "delivery", "unknown"] as const;
 export const PROVIDERS = ["just_eat", "website", "other_online", "unknown"] as const;
 export type Service = typeof SERVICES[number];
 export type Provider = typeof PROVIDERS[number];
-export const SERVICE_NAMES: Record<Service, string> = { dine_in: "Dine-in", collection: "Collection", delivery: "Delivery", unknown: "Unclassified" };
+export const SERVICE_NAMES: Record<Service, string> = { dine_in: "Dine-in", takeaway: "Takeaway", collection: "Collection", delivery: "Delivery", unknown: "Unclassified" };
 export const PROVIDER_NAMES: Record<Provider, string> = { just_eat: "Just Eat", website: "Website", other_online: "Other online", unknown: "Unknown source" };
 export interface BreakdownRow {
   restaurant_id: string; location_id: string; trading_date: string;
