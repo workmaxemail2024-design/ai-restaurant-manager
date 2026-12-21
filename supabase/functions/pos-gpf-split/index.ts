@@ -15,7 +15,7 @@ Deno.serve(async req=>{
  const exact=(obj:any,fields:string)=>obj && typeof obj==="object" && Object.keys(obj).sort().join(",")===fields;
  const valid=(r:any)=>exact(r,"cents,key,number,provider,service")&&typeof r.key==="string"&&hex.test(r.key)&&
  (r.number===null||typeof r.number==="string"&&r.number.length<=80)&&
- Number.isSafeInteger(r.cents)&&r.cents>=0&&["dine_in","collection","delivery","unknown"].includes(r.service)&&
+ Number.isSafeInteger(r.cents)&&r.cents>=0&&["dine_in","collection","delivery","takeaway","unknown"].includes(r.service)&&
  ["just_eat","website","other_online","unknown"].includes(r.provider);
  if(!exact(doc,"kind,rows,store_id,trading_date")||doc.kind!=="gpf_split_v1"||doc.store_id!=="02136"||!day.test(doc.trading_date)||!Array.isArray(doc.rows)||doc.rows.length>3000||!doc.rows.every(valid))return json({success:false,error:"Invalid breakdown"},422);
  const admin=createClient(Deno.env.get("SUPABASE_URL")!,Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!,{auth:{persistSession:false}});
