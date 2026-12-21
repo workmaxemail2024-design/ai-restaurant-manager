@@ -1258,6 +1258,36 @@ export type Database = {
           },
         ]
       }
+      gpf_order_splits: {
+        Row: {
+          breakdown: NonNullable<Json>
+          received_at: string
+          request_id: string
+          source_id: string
+        }
+        ComputedFields: never
+        Insert: {
+          breakdown: NonNullable<Json>
+          received_at?: string
+          request_id: string
+          source_id: string
+        }
+        Update: {
+          breakdown?: NonNullable<Json>
+          received_at?: string
+          request_id?: string
+          source_id?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "gpf_order_splits_source_id_fkey"
+            columns: ["source_id"]
+            isOneToOne: true
+            referencedRelation: "pos_captiva_daily_sources"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
       historical_pos_product_summaries: {
         Row: {
           created_at: string
@@ -5656,6 +5686,33 @@ export type Database = {
           },
         ]
       }
+      gpf_order_breakdown: {
+        Row: {
+          breakdown: Json | null
+          location_id: string | null
+          official_gross: number | null
+          official_orders: number | null
+          restaurant_id: string | null
+          trading_date: string | null
+        }
+        ComputedFields: never
+        Relationships: [
+          {
+            foreignKeyName: "pos_captiva_daily_sources_location_id_fkey"
+            columns: ["location_id"]
+            isOneToOne: false
+            referencedRelation: "locations"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "pos_captiva_daily_sources_restaurant_id_fkey"
+            columns: ["restaurant_id"]
+            isOneToOne: false
+            referencedRelation: "restaurants"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
       pos_integrations_safe: {
         Row: {
           created_at: string | null
@@ -5875,6 +5932,15 @@ export type Database = {
         Returns: number
       }
       can_edit_inventory: { Args: Record<PropertyKey, never>; Returns: boolean }
+      capture_gpf_split: {
+        Args: {
+          p_day: string
+          p_preview: boolean
+          p_request: string
+          p_rows: Json
+        }
+        Returns: string
+      }
       capture_owner_payments: {
         Args: {
           p_day: string
