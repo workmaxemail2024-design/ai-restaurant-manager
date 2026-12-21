@@ -30,6 +30,8 @@ interface MonthlyReportsViewProps {
   renderDailyRows: (month: ReportsPeriodSummary) => ReactNode;
   /** Confirmed payroll / overheads / operating profit per month key. */
   financials?: Map<string, MonthFinancials>;
+  /** yyyy-MM → why posted revenue does not cover that month's sales (profit is then not shown). */
+  salesNotPosted?: Map<string, string>;
 }
 
 function Metric({ label, value, note }: { label: string; value: string; note?: string }) {
@@ -62,6 +64,7 @@ export function MonthlyReportsView({
   isLoading,
   renderDailyRows,
   financials,
+  salesNotPosted,
 }: MonthlyReportsViewProps) {
   const [selectedMonthKey, setSelectedMonthKey] = useState<string | null>(null);
   const { currentRestaurant } = useRestaurant();
@@ -92,7 +95,7 @@ export function MonthlyReportsView({
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div>
             <h2 className="text-lg font-semibold">{year} monthly overview</h2>
-            <p className="text-sm text-muted-foreground">Canonical Reports totals by calendar month.</p>
+            <p className="text-sm text-muted-foreground">Posted (books) totals by calendar month. Daily sales counted once per day are in the table above.</p>
           </div>
           <Select value={String(year)} onValueChange={(value) => changeYear(Number(value))}>
             <SelectTrigger className="h-11 w-32" aria-label="Reporting year">
@@ -117,6 +120,7 @@ export function MonthlyReportsView({
             const shownProfit = fin ? (fin.operatingProfit ?? fin.profitBeforeOverheads) : month.profit;
             const profitLabel = fin?.operatingProfit != null ? "Operating profit" : "Profit before overheads";
             const profitEstimated = month.costing.isEstimated || (!labourConfirmed && month.labourMissingDays > 0) || !!(fin && (!labourConfirmed || fin.expenses.estimateTotal > 0));
+            const notPosted = salesNotPosted?.get(month.key.slice(0, 7));
             return (
               <Card key={month.key} className={cn("overflow-hidden", future && "bg-muted/30 opacity-60")}>
                 <CardHeader className="flex-row items-center justify-between space-y-0 px-4 pb-2 pt-4">
@@ -129,11 +133,13 @@ export function MonthlyReportsView({
                 </CardHeader>
                 <CardContent className="space-y-3 px-4 pb-4">
                   <div className="grid grid-cols-2 gap-x-4 gap-y-2 text-sm">
-                    <div><p className="text-xs text-muted-foreground">Revenue</p><p className="font-semibold">{future ? "—" : formatCurrency(month.revenue)}</p></div>
+                    <div><p className="text-xs text-muted-foreground">Posted revenue</p><p className="font-semibold">{future ? "—" : formatCurrency(month.revenue)}</p></div>
                     <div><p className="text-xs text-muted-foreground">Orders · Covers</p><p className="font-semibold">{future ? "—" : `${month.orders ?? "—"} · ${month.visitors ?? "—"}`}</p></div>
                     <div><p className="text-xs text-muted-foreground">Food cost</p><p className="font-semibold">{future ? "—" : `${formatCurrency(month.costing.blendedCost)} · ${month.costing.foodCostPct?.toFixed(1) ?? "—"}%`}</p></div>
                     <div><p className="text-xs text-muted-foreground">{labourConfirmed ? "Labour (confirmed)" : fin?.labour.source === "mixed" ? "Labour (provisional)" : "Labour"}</p><p className="font-semibold">{future || labourAmount == null ? "—" : `${formatCurrency(labourAmount)} · ${labourPct?.toFixed(1) ?? "—"}%`}</p></div>
-                    <div><p className="text-xs text-muted-foreground">{profitLabel}</p><p className={cn("font-semibold", !future && shownProfit < 0 && "text-destructive")}>{future ? "—" : formatCurrency(shownProfit)}</p></div>
+                    <div><p className="text-xs text-muted-foreground">{profitLabel}</p>{!future && notPosted
+                      ? <p className="text-xs font-medium text-muted-foreground">Not shown — sales not fully posted</p>
+                      : <p className={cn("font-semibold", !future && shownProfit < 0 && "text-destructive")}>{future ? "—" : formatCurrency(shownProfit)}</p>}</div>
                     <div><p className="text-xs text-muted-foreground">Completeness</p><p className="font-semibold">{future ? "—" : statusText(month)}</p></div>
                   </div>
 
@@ -142,7 +148,7 @@ export function MonthlyReportsView({
                       {month.costing.qualityLabel && <Badge variant="outline" className="text-[10px]">{month.costing.qualityLabel}</Badge>}
                       {labourConfirmed && <Badge className="text-[10px]">Payroll confirmed</Badge>}
                       {!labourConfirmed && month.labourMissingDays > 0 && <Badge variant="outline" className="text-[10px] text-warning">Labour missing · {month.labourMissingDays} day{month.labourMissingDays === 1 ? "" : "s"}</Badge>}
-                      {profitEstimated && month.revenue > 0 && <Badge variant="secondary" className="text-[10px]">Profit estimated</Badge>}
+                      {profitEstimated && month.revenue > 0 && !notPosted && <Badge variant="secondary" className="text-[10px]">Profit estimated</Badge>}
                     </div>
                   )}
 
@@ -181,6 +187,7 @@ export function MonthlyReportsView({
   const allMonthsConfirmed = scopeLocations.length > 0 && scopeLocations.every((l) =>
     deriveCloseState(closes.find((c) => c.location_id === l.id) ?? null) === "confirmed");
   const profitConfirmed = profitStatus(allMonthsConfirmed ? "confirmed" : "in_progress", selFin?.labour.source ?? "none") === "confirmed";
+  const selNotPosted = salesNotPosted?.get(selectedMonth.key.slice(0, 7));
   const selProfitLabel = profitConfirmed ? `${selProfitLabelBase} (confirmed)` : `${selProfitLabelBase} (provisional)`;
   const trend = selectedMonth.dailyRevenue.map((day) => ({
     date: format(new Date(`${day.date}T00:00:00`), "d MMM"),
@@ -203,12 +210,14 @@ export function MonthlyReportsView({
       </div>
 
       <div className="grid grid-cols-2 gap-3 md:grid-cols-3 lg:grid-cols-6">
-        <Metric label="Revenue" value={formatCurrency(selectedMonth.revenue)} />
+        <Metric label="Posted revenue" value={formatCurrency(selectedMonth.revenue)} note={selNotPosted ? `Incomplete: ${selNotPosted}` : "Books only"} />
         <Metric label="Orders" value={selectedMonth.orders?.toLocaleString() ?? "—"} note="receipts" />
         <Metric label="Covers" value={selectedMonth.visitors?.toLocaleString() ?? "—"} />
         <Metric label={selectedMonth.costing.isEstimated ? "Food Cost (est.)" : "Food Cost"} value={formatCurrency(selectedMonth.costing.blendedCost)} note={`${selectedMonth.costing.foodCostPct?.toFixed(1) ?? "—"}% · ${selectedMonth.costing.qualityLabel ?? "unknown"}`} />
         <Metric label={selConfirmed ? "Labour (confirmed)" : selMixed ? "Labour (provisional)" : "Labour (est.)"} value={selLabour == null ? "—" : formatCurrency(selLabour)} note={selConfirmed ? `${selFin?.labour.pctOfSales?.toFixed(1) ?? "—"}% of sales · payroll` : selectedMonth.labourMissingDays > 0 ? `${selectedMonth.labourMissingDays} trading day${selectedMonth.labourMissingDays === 1 ? "" : "s"} missing` : selLabour != null ? `${(selFin?.labour.pctOfSales ?? selectedMonth.labourPct)?.toFixed(1) ?? "—"}% of revenue` : "Labour unknown"} />
-        <Metric label={profitEstimated ? `Est. ${selProfitLabel.toLowerCase()}` : selProfitLabel} value={formatCurrency(selProfit)} note={profitEstimated ? "Incomplete inputs" : selFin?.operatingMarginPct != null ? `${selFin.operatingMarginPct.toFixed(1)}% margin` : undefined} />
+        {selNotPosted && !profitConfirmed
+          ? <Metric label={selProfitLabelBase} value="Not shown" note="Costs cover the whole month but posted revenue does not" />
+          : <Metric label={profitEstimated ? `Est. ${selProfitLabel.toLowerCase()}` : selProfitLabel} value={formatCurrency(selProfit)} note={profitEstimated ? "Incomplete inputs" : selFin?.operatingMarginPct != null ? `${selFin.operatingMarginPct.toFixed(1)}% margin` : undefined} />}
       </div>
 
       {selFin && <MonthlyFinancialsBlock month={selectedMonth} fin={selFin} />}

@@ -3,6 +3,8 @@ import { Card, CardContent } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
 import { Skeleton } from "@/components/ui/skeleton";
 import { useDailyFinancialSummary } from "@/hooks/useDailyFinancialSummary";
+import { useOperationalSales } from "@/hooks/useOperationalSales";
+import { aovText, coverageText, grossText, postedIncompleteReason, postedRevenueIncomplete } from "@/lib/operationalSalesText";
 import { formatCurrency } from "@/lib/currency";
 import { cn } from "@/lib/utils";
 
@@ -46,7 +48,7 @@ function Stat({
       </div>
       <p
         className={cn(
-          "font-semibold mt-1",
+          "font-semibold mt-1 break-words",
           size === "hero" ? "text-3xl" : size === "sm" ? "text-base" : "text-lg",
           tone === "cost" && "text-foreground/80",
           tone === "profit-positive" && "text-success",
@@ -69,6 +71,10 @@ interface Props {
 
 export function DailyFinancialSummary({ startDate, endDate, locationId, periodLabel }: Props) {
   const { data, isLoading, isError, error } = useDailyFinancialSummary(startDate, endDate, locationId);
+  // Shared operational daily sales (each location-day once). Costs, percentages and profit below stay on posted revenue only.
+  const opsQuery = useOperationalSales(startDate, endDate, locationId);
+  const ops = opsQuery.data?.summary;
+  const postedIncomplete = postedRevenueIncomplete(ops);
 
   if (isError) {
     return (
@@ -134,35 +140,53 @@ export function DailyFinancialSummary({ startDate, endDate, locationId, periodLa
         </div>
 
         {/* 1. Revenue — the headline figure */}
-        <div className="grid gap-3 grid-cols-1 lg:grid-cols-3">
+        <div className="grid gap-3 grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 [&>*]:min-w-0">
           <Stat
-            label="Revenue"
-            value={data.revenueKnown ? formatCurrency(data.revenue) : "—"}
+            label="Sales (gross incl. VAT)"
+            value={opsQuery.isError ? "Unavailable" : opsQuery.isLoading ? "…" : ops?.gross != null ? grossText(ops) : "—"}
             size="hero"
             sub={
-              !data.revenueKnown
-                ? "No sales recorded"
+              opsQuery.isError ? "Daily sales could not be loaded — not shown as €0"
+                : !ops ? undefined
                 : [
-                    "Gross incl. VAT",
+                    ops.gross == null ? (ops.pendingDays > 0 && ops.missingDays === 0 ? "Not in yet" : "No sales figure — unknown, not €0") : coverageText(ops),
+                    ops.provisionalDays > 0 ? "provisional Captiva days are not approved" : null,
+                  ].filter(Boolean).join(" • ")
+            }
+          />
+          <Stat
+            label="Posted revenue (books)"
+            value={data.revenueKnown ? formatCurrency(data.revenue) : "Nothing posted"}
+            size="sm"
+            sub={
+              !data.revenueKnown
+                ? "Costs and profit below use posted revenue only"
+                : [
+                    ops ? `${ops.postedDays} of ${ops.grossDays} days with sales` : null,
                     data.revenueNet != null
                       ? `Net ${formatCurrency(data.revenueNet)}${data.vat != null ? ` · VAT ${formatCurrency(data.vat)}` : ""}`
                       : data.netCoverage === "partial"
                         ? "Net known for some days only"
                         : "Net / VAT not available",
                     data.revenueSources.manual > 0 ? `${data.revenueSources.manual} manual day${data.revenueSources.manual === 1 ? "" : "s"}` : null,
+                    "used for costs and profit",
                   ].filter(Boolean).join(" • ")
             }
           />
           <Stat
             label="Orders"
-            value={data.orders != null ? String(data.orders) : "—"}
+            value={ops ? (ops.orders != null ? String(ops.orders) : "—") : data.orders != null ? String(data.orders) : "—"}
             size="sm"
-            sub={data.aov != null ? `AOV ${formatCurrency(data.aov)}` : "AOV —"}
+            sub={ops
+              ? [ops.aov != null ? `Avg order ${aovText(ops)}${ops.aovPartial ? ` (${ops.aovDays} of ${ops.grossDays} days)` : ""}` : "Average order not known",
+                 ops.orders != null && ops.orderDays < ops.grossDays ? `orders known for ${ops.orderDays} of ${ops.grossDays} days` : null].filter(Boolean).join(" • ")
+              : data.aov != null ? `AOV ${formatCurrency(data.aov)} (posted)` : "AOV —"}
           />
           <Stat
             label="Covers"
             size="sm"
             value={data.covers != null ? String(data.covers) : "—"}
+            sub="From posted records only"
           />
         </div>
 
@@ -178,7 +202,7 @@ export function DailyFinancialSummary({ startDate, endDate, locationId, periodLa
             estimated={data.labourSource === "manual" || (data.labourSource === "attendance" && !data.labourConfirmed)}
             sub={[
               data.labourHours > 0 ? `${data.labourHours.toFixed(1)}h` : null,
-              data.labourPct != null ? `${data.labourPct.toFixed(1)}% of ${data.marginBasis} sales` : null,
+              data.labourPct != null && !postedIncomplete ? `${data.labourPct.toFixed(1)}% of ${data.marginBasis} sales` : null,
               data.labourStatus === "partial" ? "Some hours not priced — cost incomplete" : null,
               data.missingPayRateStaff > 0 ? `${data.missingPayRateStaff} staff missing pay rate — cost incomplete` : null,
               data.salariedLabourCost > 0
@@ -202,7 +226,8 @@ export function DailyFinancialSummary({ startDate, endDate, locationId, periodLa
             tone="cost"
             estimated={data.foodCostIsEstimated}
             sub={[
-              data.foodCostPct != null ? `${data.foodCostPct.toFixed(1)}% of ${data.marginBasis} sales` : null,
+              data.foodCostPct != null && !postedIncomplete ? `${data.foodCostPct.toFixed(1)}% of ${data.marginBasis} sales` : null,
+              postedIncomplete ? "Covers posted sales only" : null,
               !data.foodCostIsEstimated ? "From recipes, not stock counts" : null,
               data.foodCostIsEstimated
                 ? "Estimated — recipe data incomplete"
@@ -246,26 +271,40 @@ export function DailyFinancialSummary({ startDate, endDate, locationId, periodLa
 
         {/* 3. Result */}
         <div className="grid gap-3 grid-cols-1 lg:grid-cols-3 mt-4">
-          <Stat
-            label={isIndicative ? "Indicative Profit" : "Operating Profit"}
-            value={formatCurrency(data.operatingProfit)}
-            tone={profitTone}
-            size="hero"
-            estimated={isIndicative}
-            sub={
-              isIndicative
-                ? `Indicative — ${data.missing.length > 0 ? data.missing.slice(0, 3).join(", ") : "some inputs incomplete or estimated"}`
-                : `${data.marginBasis === "net" ? "Net sales" : "Gross sales"} − theoretical food cost − labour − daily expenses − bills − remaining estimates`
-            }
-          />
-          <Stat
-            label={isIndicative ? "Indicative Margin" : "Operating Margin"}
-            value={
-              data.operatingMarginPct != null ? `${data.operatingMarginPct.toFixed(1)}%` : "—"
-            }
-            tone={profitTone}
-            estimated={isIndicative}
-          />
+          {postedIncomplete && ops ? (
+            <>
+              <Stat
+                label="Profit"
+                value="Not shown"
+                size="hero"
+                sub={`Posted revenue is incomplete for this period: ${postedIncompleteReason(ops)}. Costs cover the whole period, so a profit would mislead.`}
+              />
+              <Stat label="Margin" value="—" sub="Not shown until the period's sales are posted" />
+            </>
+          ) : (
+            <>
+              <Stat
+                label={isIndicative ? "Indicative Profit" : "Operating Profit"}
+                value={formatCurrency(data.operatingProfit)}
+                tone={profitTone}
+                size="hero"
+                estimated={isIndicative}
+                sub={
+                  isIndicative
+                    ? `Indicative — ${data.missing.length > 0 ? data.missing.slice(0, 3).join(", ") : "some inputs incomplete or estimated"}`
+                    : `${data.marginBasis === "net" ? "Net sales" : "Gross sales"} − theoretical food cost − labour − daily expenses − bills − remaining estimates`
+                }
+              />
+              <Stat
+                label={isIndicative ? "Indicative Margin" : "Operating Margin"}
+                value={
+                  data.operatingMarginPct != null ? `${data.operatingMarginPct.toFixed(1)}%` : "—"
+                }
+                tone={profitTone}
+                estimated={isIndicative}
+              />
+            </>
+          )}
 
           <Stat
             label="Supplier Purchases"
@@ -290,7 +329,7 @@ export function DailyFinancialSummary({ startDate, endDate, locationId, periodLa
           </div>
         )}
 
-        {!data.isComplete && (
+        {!data.isComplete && !postedIncomplete && (
           <p className="mt-2 text-xs text-muted-foreground">
             Profit is indicative only. Outstanding: {data.missing.join(", ")}.
           </p>

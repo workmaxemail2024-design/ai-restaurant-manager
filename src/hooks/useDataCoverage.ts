@@ -234,7 +234,7 @@ export function useDataCoverage(locationId?: string | null) {
       if (salesMissing > 0) {
         warnings.push({
           type: "missing_sales",
-          message: `Sales missing: ${salesMissing} day${salesMissing > 1 ? "s" : ""}.`,
+          message: `Posted sales missing: ${salesMissing} day${salesMissing > 1 ? "s" : ""} have nothing posted to the books. Sales lists each day and whether a Captiva figure exists.`,
           severity: salesMissing === totalDays ? "error" : "warning",
           page: "Sales",
           route: "/sales",

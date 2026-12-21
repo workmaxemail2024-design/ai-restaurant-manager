@@ -4,6 +4,10 @@ import { VoidRegister } from "@/components/pos/VoidRegister";
 import { usePersistentState } from "@/hooks/usePersistentState";
 import { formatOrdinalDate, formatOrdinalRange } from "@/lib/ordinalDate";
 import { ProductsSoldPanel } from "@/components/sales/ProductsSoldPanel";
+import { OperationalSalesPanel } from "@/components/sales/OperationalSalesPanel";
+import { useOperationalSales } from "@/hooks/useOperationalSales";
+import { groupOperational } from "@/lib/operationalSales";
+import { postedIncompleteReason, postedRevenueIncomplete } from "@/lib/operationalSalesText";
 import { getManualLabourRate, setManualLabourRate, manualLabourCost, parseLabourRate } from "@/lib/labourRate";
 import { useState, useMemo, useCallback, useEffect, useRef } from "react";
 import { PageLayout } from "@/components/common/PageLayout";
@@ -1509,6 +1513,12 @@ export default function ReportsPage() {
   const postedRevenueKnown = dailyData?.some(day => day.hasData || ledgerEntries.get(day.date)?.manual_revenue != null || ledgerEntries.get(day.date)?.location_manual_revenue != null) ?? false;
   const postedDetailKnown = dailyData?.some(day => day.hasProductDetail) ?? false;
   const postedUnavailable = dailyError || ledgerError;
+  // Shared operational daily sales (read-only). Used here only to say when posted revenue does not cover the period.
+  const { data: opsSales } = useOperationalSales(reportStartDate, reportEndDate, selectedLocationId);
+  const postedIncomplete = postedRevenueIncomplete(opsSales?.summary);
+  const salesNotPostedByMonth = useMemo(() => new Map(
+    groupOperational(opsSales?.days ?? [], "month").filter((g) => postedRevenueIncomplete(g.summary)).map((g) => [g.key, postedIncompleteReason(g.summary)] as [string, string]),
+  ), [opsSales]);
   const postedRevenueDays = dailyData?.filter(day => day.hasData || ledgerEntries.get(day.date)?.manual_revenue != null || ledgerEntries.get(day.date)?.location_manual_revenue != null).length ?? 0;
   const ordersCoverageComplete = !!dailyData?.length && dailyData.every(day => (ledgerEntries.get(day.date)?.manual_orders ?? day.orders) != null);
   const visitorsCoverageComplete = !!dailyData?.length && dailyData.every(day => day.visitors != null);
@@ -1689,11 +1699,18 @@ export default function ReportsPage() {
           {/* Accuracy Note */}
           <ReportsAccuracyNote locationId={selectedLocationId} />
 
+          {/* One shared daily sales figure: each location-day once, Captiva and posted side by side. */}
+          <OperationalSalesPanel start={startDate} end={endDate} locationId={selectedLocationId} />
+
           {dailyLoading ? (
             <div className="text-muted-foreground text-sm">Loading metrics…</div>
           ) : (
             <>
               {/* Period Summary Cards */}
+              <div>
+                <h2 className="text-base font-semibold">Posted figures (books)</h2>
+                <p className="text-xs text-muted-foreground">Only what has been posted or entered by hand. Costs, percentages and profit below use these figures and never the provisional Captiva days above.</p>
+              </div>
               <div className="grid grid-cols-[repeat(auto-fit,minmax(min(100%,180px),1fr))] gap-3 [&>*]:min-w-0 [&_input]:max-w-full [&_label]:flex-wrap [&_.text-xl]:break-words">
                 <Card>
                   <CardHeader className="flex flex-row items-center justify-between pb-1 pt-3 px-3">
@@ -1767,7 +1784,8 @@ export default function ReportsPage() {
                     <Users className="h-3.5 w-3.5 text-primary" />
                   </CardHeader>
                   <CardContent className="px-3 pb-3">
-                    <div className="text-xl font-bold">{postedUnavailable ? "Unavailable" : periodSummary.labourPct != null ? `${periodSummary.labourPct.toFixed(1)}%` : "Unknown"}</div>
+                    <div className="text-xl font-bold">{postedUnavailable ? "Unavailable" : postedIncomplete ? "Not shown" : periodSummary.labourPct != null ? `${periodSummary.labourPct.toFixed(1)}%` : "Unknown"}</div>
+                    {postedIncomplete && <div className="text-[10px] text-muted-foreground">Sales not fully posted, so a % of posted revenue would mislead</div>}
                     <div className="text-[10px] text-muted-foreground">{formatCurrency(periodSummary.totalLabourCost)}</div>
                     {periodSummary.labourRateMissingDays > 0 && (
                       <div className="text-[10px] text-warning">{periodSummary.labourRateMissingDays} day{periodSummary.labourRateMissingDays === 1 ? "" : "s"} of manual hours not costed — set a rate</div>
@@ -1796,9 +1814,12 @@ export default function ReportsPage() {
                     <TrendingUp className="h-3.5 w-3.5 text-success" />
                   </CardHeader>
                   <CardContent className="px-3 pb-3">
-                    <div className={cn("text-xl font-bold", periodSummary.profit >= 0 ? "text-success" : "text-destructive")}>
-                      {postedUnavailable ? "Unavailable" : postedRevenueKnown ? formatCurrency(periodSummary.profit) : "No revenue posted"}
+                    <div className={cn("text-xl font-bold", postedIncomplete ? "" : periodSummary.profit >= 0 ? "text-success" : "text-destructive")}>
+                      {postedUnavailable ? "Unavailable" : !postedRevenueKnown ? "No revenue posted" : postedIncomplete ? "Not shown" : formatCurrency(periodSummary.profit)}
                     </div>
+                    {postedIncomplete && postedRevenueKnown && opsSales && (
+                      <div className="text-[10px] text-muted-foreground">Posted revenue is incomplete: {postedIncompleteReason(opsSales.summary)}.</div>
+                    )}
                     <div className="space-y-0.5 mt-0.5">
                       {periodSummary.foodCostIsEstimated && (
                         <div className="text-[10px] text-warning">Margin incomplete — using est. 30% food cost</div>
@@ -1880,7 +1901,10 @@ export default function ReportsPage() {
           )}
             </>
           ) : (
+            <>
+            <OperationalSalesPanel byMonth title={`${reportYear} daily sales by month`} start={reportStartDate} end={reportEndDate} locationId={selectedLocationId} />
             <MonthlyReportsView
+              salesNotPosted={salesNotPostedByMonth}
               year={reportYear}
               years={availableYears}
               onYearChange={setReportYear}
@@ -1890,6 +1914,7 @@ export default function ReportsPage() {
               renderDailyRows={renderMonthlyDailyRows}
               financials={monthFinancials}
             />
+            </>
           )}
         </TabsContent>
 

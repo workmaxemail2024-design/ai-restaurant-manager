@@ -15,8 +15,8 @@ import { useDateRange } from "@/contexts/DateRangeContext";
 import { formatCurrency } from "@/lib/currency";
 import { DataWarningBanner } from "@/components/common/DataWarningBanner";
 import { DateRangeSelector } from "@/components/DateRangeSelector";
-import { CaptivaDailyFigures } from "@/components/pos/CaptivaDailyFigures";
-import { RangeProductsSold } from "@/components/sales/SalesProducts";
+import { OperationalSalesPanel } from "@/components/sales/OperationalSalesPanel";
+import { DayProductsSold, RangeProductsSold } from "@/components/sales/SalesProducts";
 import { formatOrdinalDate, formatOrdinalRange } from "@/lib/ordinalDate";
 
 export default function SalesPage() {
@@ -74,8 +74,8 @@ export default function SalesPage() {
     </DialogContent>
   </Dialog>;
 
-  return <PageLayout title="Sales" subtitle="Review daily Captiva performance, products sold and manually recorded sales." action={recordSale}>
-    <DataWarningBanner locationId={selectedLocationId} filterTypes={["missing_recipes", "missing_sales", "missing_product_detail"]} className="mb-4" />
+  return <PageLayout title="Sales" subtitle="Daily sales counted once per location and day, with Captiva and posted figures side by side." action={recordSale}>
+    <DataWarningBanner locationId={selectedLocationId} filterTypes={["missing_recipes", "missing_product_detail"]} className="mb-4" />
 
     <div className="mb-6 flex flex-wrap items-center justify-between gap-3 rounded-lg border border-border bg-secondary/40 px-4 py-3">
       <div className="flex min-w-0 flex-wrap items-center gap-2 text-sm">
@@ -88,7 +88,8 @@ export default function SalesPage() {
     </div>
 
     <div className="space-y-5">
-      <CaptivaDailyFigures start={startDate} end={endDate} />
+      <OperationalSalesPanel start={startDate} end={endDate} locationId={selectedLocationId} daysOpen
+        renderDay={(day) => day.locationId ? <DayProductsSold date={day.date} locationId={day.locationId} /> : null} />
       <RangeProductsSold start={startDate} end={endDate} />
     </div>
   </PageLayout>;

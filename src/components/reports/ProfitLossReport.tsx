@@ -1,6 +1,11 @@
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from "@/components/ui/card";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
-import { useMonthlyProfitLoss, useReceivedGrossByMonth } from "@/hooks/useFinancialReports";
+import { useMonthlyProfitLoss } from "@/hooks/useFinancialReports";
+import { useOperationalSales } from "@/hooks/useOperationalSales";
+import { useLocation } from "@/contexts/LocationContext";
+import { groupOperational } from "@/lib/operationalSales";
+import { coverageText, grossText, postedIncompleteReason, postedRevenueIncomplete } from "@/lib/operationalSalesText";
+import { monthsBounds, pnlMonths } from "@/lib/pnlMonths";
 import { usePersistentState } from "@/hooks/usePersistentState";
 import { useRestaurant } from "@/contexts/RestaurantContext";
 import { Button } from "@/components/ui/button";
@@ -13,21 +18,28 @@ export function ProfitLossReport() {
   const { currentRestaurant } = useRestaurant();
   const [range, setRange] = usePersistentState<"ytd" | 6>(`reports:pnl-range:${currentRestaurant?.id ?? "none"}`, "ytd");
   const { data: pnlData = [], isLoading, isError, error } = useMonthlyProfitLoss(range);
-  const received = useReceivedGrossByMonth(range);
-  const receivedByMonth = new Map((received.data ?? []).map((r) => [r.month, r]));
+  // Operational sales come from the one shared daily calculation; they are shown beside posted revenue and never added to it.
+  const { selectedLocationId } = useLocation();
+  const bounds = monthsBounds(pnlMonths(range));
+  const received = useOperationalSales(bounds.start, bounds.end, selectedLocationId);
+  const ops = received.data?.summary;
+  const opsByMonth = new Map(groupOperational(received.data?.days ?? [], "month").map((g) => [g.key, g.summary]));
   const rangeLabel = range === "ytd" ? "Year to date" : "Last 6 months";
   const postedMonths = pnlData.filter((r) => r.revenueKnown !== false).length;
   const hasPosted = postedMonths > 0;
-  const receivedTotal = (received.data ?? []).reduce<number | null>((a, r) => (r.gross == null ? a : (a ?? 0) + r.gross), null);
-  const receivedCovered = (received.data ?? []).reduce((a, r) => a + r.coveredDays, 0);
-  const receivedExpected = (received.data ?? []).reduce((a, r) => a + r.expectedDays, 0);
+  const receivedTotal = ops?.captivaGross ?? null;
+  const receivedCovered = ops?.captivaDays ?? 0;
+  const receivedExpected = ops ? ops.expectedDays + ops.pendingDays : 0;
   const pct = (v: number) => `${v.toFixed(1)}%`;
+  /** Profit for a month is hidden when posted revenue does not cover the days that have sales. */
+  const monthIncomplete = (key?: string) => postedRevenueIncomplete(key ? opsByMonth.get(key) : undefined);
+  const periodIncomplete = postedRevenueIncomplete(ops);
   const receivedCell = (key?: string) => {
     if (received.isError) return <span className="text-muted-foreground">Unavailable</span>;
     if (received.isLoading) return <span className="text-muted-foreground">…</span>;
-    const r = key ? receivedByMonth.get(key) : undefined;
-    if (!r || r.gross == null) return <span className="text-muted-foreground">Not received</span>;
-    return <>{formatCurrency(r.gross)}<div className="text-[10px] text-muted-foreground">{r.coveredDays}/{r.expectedDays} days{r.partial ? " · partial" : ""}</div></>;
+    const r = key ? opsByMonth.get(key) : undefined;
+    if (!r || r.gross == null) return <span className="text-muted-foreground">Unknown</span>;
+    return <>{grossText(r)}<div className="text-[10px] text-muted-foreground">{coverageText(r)}</div></>;
   };
   const estimateMonths = pnlData.filter((r) => (r.estimateReasons?.length ?? 0) > 0);
 
@@ -49,8 +61,9 @@ export function ProfitLossReport() {
 
   const fmtReceived = (key?: string) => {
     if (received.isError) return "Unavailable";
-    const r = key ? receivedByMonth.get(key) : undefined;
-    return !r || r.gross == null ? "Not received" : `${formatCurrency(r.gross)} (${r.coveredDays}/${r.expectedDays} days${r.partial ? ", partial" : ""})`;
+    const r = key ? opsByMonth.get(key) : undefined;
+    const expected = r ? r.expectedDays + r.pendingDays : 0;
+    return !r || r.captivaGross == null ? "Not received" : `${formatCurrency(r.captivaGross)} (${r.captivaDays}/${expected} days${r.captivaDays < expected ? ", partial" : ""})`;
   };
   useReportEmailSource("pnl", {
     kind: "snapshot",
@@ -122,11 +135,11 @@ export function ProfitLossReport() {
       <div className="grid grid-cols-2 lg:grid-cols-5 gap-3">
         <Card>
           <CardHeader className="pb-2">
-            <CardTitle className="text-sm font-medium text-muted-foreground">Captiva gross received</CardTitle>
+            <CardTitle className="text-sm font-medium text-muted-foreground">Sales (operational)</CardTitle>
           </CardHeader>
           <CardContent>
-            <div className="text-2xl font-bold">{received.isError ? "Unavailable" : received.isLoading ? "…" : receivedTotal == null ? "Not received" : formatCurrency(receivedTotal)}</div>
-            <p className="text-xs text-muted-foreground">{rangeLabel} · official till takings · {receivedCovered}/{receivedExpected} restaurant-days{receivedCovered < receivedExpected ? " · partial" : ""} · not posted to P&L</p>
+            <div className="text-2xl font-bold">{received.isError ? "Unavailable" : received.isLoading ? "…" : grossText(ops)}</div>
+            <p className="text-xs text-muted-foreground">{rangeLabel} · each location-day once{ops ? ` · ${coverageText(ops)}` : ""} · provisional Captiva days are not in the P&L</p>
           </CardContent>
         </Card>
         <Card>
@@ -143,8 +156,8 @@ export function ProfitLossReport() {
             <CardTitle className="text-sm font-medium text-muted-foreground">Gross profit (posted)</CardTitle>
           </CardHeader>
           <CardContent>
-            <div className="text-2xl font-bold">{hasPosted ? formatCurrency(totals.grossProfit) : "—"}</div>
-            <p className="text-xs text-muted-foreground">{hasPosted ? `${pct(avgGrossMargin)} margin on posted revenue${estimateMonths.length ? " · Estimate" : ""}` : "No revenue posted"}</p>
+            <div className="text-2xl font-bold">{!hasPosted ? "—" : periodIncomplete ? "Not shown" : formatCurrency(totals.grossProfit)}</div>
+            <p className="text-xs text-muted-foreground">{!hasPosted ? "No revenue posted" : periodIncomplete ? `Posted revenue is incomplete: ${postedIncompleteReason(ops!)}` : `${pct(avgGrossMargin)} margin on posted revenue${estimateMonths.length ? " · Estimate" : ""}`}</p>
           </CardContent>
         </Card>
         <Card>
@@ -163,10 +176,10 @@ export function ProfitLossReport() {
             <CardTitle className="text-sm font-medium text-muted-foreground">Operating profit (posted)</CardTitle>
           </CardHeader>
           <CardContent>
-            <div className={cn("text-2xl font-bold", !hasPosted ? "" : totals.netProfit >= 0 ? "text-success" : "text-destructive")}>
-              {hasPosted ? formatCurrency(totals.netProfit) : "—"}
+            <div className={cn("text-2xl font-bold", !hasPosted || periodIncomplete ? "" : totals.netProfit >= 0 ? "text-success" : "text-destructive")}>
+              {!hasPosted ? "—" : periodIncomplete ? "Not shown" : formatCurrency(totals.netProfit)}
             </div>
-            <p className="text-xs text-muted-foreground">{hasPosted ? `${pct(avgNetMargin)} margin on posted revenue · before daily expenses${estimateMonths.length > 0 ? " · Estimate" : ""}` : "No revenue posted — profit not shown"}</p>
+            <p className="text-xs text-muted-foreground">{!hasPosted ? "No revenue posted — profit not shown" : periodIncomplete ? "Costs cover the whole period but posted revenue does not, so a profit or margin would mislead" : `${pct(avgNetMargin)} margin on posted revenue · before daily expenses${estimateMonths.length > 0 ? " · Estimate" : ""}`}</p>
           </CardContent>
         </Card>
       </div>
@@ -176,7 +189,7 @@ export function ProfitLossReport() {
         <CardHeader>
           <CardTitle>Monthly Profit & Loss</CardTitle>
           <CardDescription>
-            {rangeLabel}, by month. Captiva gross received is the official till total from your Captiva backend and is shown for comparison only — it is never added to posted revenue. Profit uses posted revenue only: Operating Profit = posted revenue − food cost − labour − overheads; ad-hoc daily expenses are not deducted here.
+            {rangeLabel}, by month. Sales (operational) counts each location and trading day once — the Captiva daily figure where there is one, otherwise the posted figure — and is shown beside posted revenue, never added to it. Profit uses posted revenue only (posted revenue − food cost − labour − overheads; ad-hoc daily expenses are not deducted) and is not shown for a month whose sales are not fully posted.
           </CardDescription>
         </CardHeader>
         <CardContent>
@@ -187,7 +200,7 @@ export function ProfitLossReport() {
               <TableHeader>
                 <TableRow>
                   <TableHead>Month</TableHead>
-                  <TableHead className="text-right">Captiva gross received</TableHead>
+                  <TableHead className="text-right">Sales (operational)</TableHead>
                   <TableHead className="text-right">Posted revenue</TableHead>
                   <TableHead className="text-right">Food Cost</TableHead>
                   <TableHead className="text-right">Labour</TableHead>
@@ -216,15 +229,15 @@ export function ProfitLossReport() {
                       )}
                     </TableCell>
                     <TableCell className="text-right text-destructive">{formatCurrency(row.overheads)}</TableCell>
-                    <TableCell className="text-right">{row.revenueKnown === false ? "—" : formatCurrency(row.grossProfit)}</TableCell>
-                    <TableCell className={cn("text-right font-medium", row.revenueKnown === false ? "text-muted-foreground" : row.netProfit >= 0 ? "text-success" : "text-destructive")}>
-                      {row.revenueKnown === false ? "—" : formatCurrency(row.netProfit)}
-                      {(row.estimateReasons?.length ?? 0) > 0 && (
+                    <TableCell className="text-right">{row.revenueKnown === false || monthIncomplete(row.monthKey) ? "—" : formatCurrency(row.grossProfit)}</TableCell>
+                    <TableCell className={cn("text-right font-medium", row.revenueKnown === false || monthIncomplete(row.monthKey) ? "text-muted-foreground" : row.netProfit >= 0 ? "text-success" : "text-destructive")}>
+                      {row.revenueKnown === false ? "—" : monthIncomplete(row.monthKey) ? <>—<div className="text-[10px] font-normal">Sales not fully posted</div></> : formatCurrency(row.netProfit)}
+                      {!monthIncomplete(row.monthKey) && (row.estimateReasons?.length ?? 0) > 0 && (
                         <div className="text-[10px] font-normal text-muted-foreground" title={row.estimateReasons!.join("; ")}>Estimate</div>
                       )}
                     </TableCell>
                     <TableCell className="text-right">
-                      {row.revenueKnown === false ? <span className="text-muted-foreground">—</span> : <div className="flex items-center justify-end gap-1">
+                      {row.revenueKnown === false || monthIncomplete(row.monthKey) ? <span className="text-muted-foreground">—</span> : <div className="flex items-center justify-end gap-1">
                         {row.netMargin >= 0 ? (
                           <TrendingUp className="h-3 w-3 text-success" />
                         ) : (
@@ -240,17 +253,17 @@ export function ProfitLossReport() {
                 {/* Totals Row */}
                 <TableRow className="bg-muted/50 font-medium">
                   <TableCell>Total</TableCell>
-                  <TableCell className="text-right">{received.isError ? "Unavailable" : receivedTotal == null ? "Not received" : formatCurrency(receivedTotal)}</TableCell>
+                  <TableCell className="text-right">{received.isError ? "Unavailable" : received.isLoading ? "…" : grossText(ops)}</TableCell>
                   <TableCell className="text-right">{hasPosted ? formatCurrency(totals.revenue) : "No revenue posted"}</TableCell>
                   <TableCell className="text-right text-destructive">{formatCurrency(totals.foodCost)}</TableCell>
                   <TableCell className="text-right text-destructive">{formatCurrency(totals.labourCost)}</TableCell>
                   <TableCell className="text-right text-destructive">{formatCurrency(totals.overheads)}</TableCell>
-                  <TableCell className="text-right">{hasPosted ? formatCurrency(totals.grossProfit) : "—"}</TableCell>
-                  <TableCell className={cn("text-right", !hasPosted ? "" : totals.netProfit >= 0 ? "text-success" : "text-destructive")}>
-                    {hasPosted ? formatCurrency(totals.netProfit) : "—"}
+                  <TableCell className="text-right">{hasPosted && !periodIncomplete ? formatCurrency(totals.grossProfit) : "—"}</TableCell>
+                  <TableCell className={cn("text-right", !hasPosted || periodIncomplete ? "" : totals.netProfit >= 0 ? "text-success" : "text-destructive")}>
+                    {hasPosted && !periodIncomplete ? formatCurrency(totals.netProfit) : "—"}
                   </TableCell>
                   <TableCell className="text-right">
-                    {hasPosted ? <span className={avgNetMargin >= 0 ? "text-success" : "text-destructive"}>
+                    {hasPosted && !periodIncomplete ? <span className={avgNetMargin >= 0 ? "text-success" : "text-destructive"}>
                       {avgNetMargin.toFixed(1)}%
                     </span> : "—"}
                   </TableCell>

@@ -9,7 +9,9 @@ import { ActionRequiredPanel } from "@/components/dashboard/ActionRequiredPanel"
 import { YesterdaySummaryWidget } from "@/components/dashboard/YesterdaySummaryWidget";
 import { Euro, ShoppingBag, Users, Clock, MapPin, ChevronDown } from "lucide-react";
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible";
-import { useLocationRevenue } from "@/hooks/useLocationRevenue";
+import { useOperationalSales } from "@/hooks/useOperationalSales";
+import { groupOperational } from "@/lib/operationalSales";
+import { aovText, coverageText, grossText } from "@/lib/operationalSalesText";
 import { QuickSupplierDocDialog } from "@/components/dashboard/QuickSupplierDocDialog";
 import { QuickExpenseDialog } from "@/components/dashboard/QuickExpenseDialog";
 import { LabourReviewDialog } from "@/components/dashboard/LabourReviewDialog";
@@ -51,7 +53,7 @@ const Index = () => {
     queryClient.invalidateQueries({
       predicate: (query) => {
         const key = query.queryKey[0];
-        return typeof key === 'string' && ['dashboard-overview', 'sales'].includes(key);
+        return typeof key === 'string' && ['dashboard-overview', 'sales', 'operational-sales'].includes(key);
       }
     });
   }, [queryClient]);
@@ -64,10 +66,13 @@ const Index = () => {
   // Same sales source + restaurant/date scoping as the Financial Summary,
   // so Location Status revenue can never disagree with the headline figures.
   const { canViewAllLocations } = useLocationAccess();
-  const { data: locationRevenue, isLoading: locationRevenueLoading, isError: locationRevenueError } = useLocationRevenue(
-    startDate,
-    endDate
-  );
+  // One shared operational daily sales figure (each location-day once) for the headline and the location cards.
+  const opsQuery = useOperationalSales(startDate, endDate, selectedLocationId);
+  const ops = opsQuery.data?.summary;
+  const allOpsQuery = useOperationalSales(startDate, endDate, null);
+  const opsByLocation = new Map(groupOperational(allOpsQuery.data?.days ?? [], "location").map((g) => [g.key, g.summary]));
+  const locationRevenueLoading = allOpsQuery.isLoading;
+  const locationRevenueError = allOpsQuery.isError;
 
   // When a specific location is selected, cross-location cards are not shown.
   const visibleLocations = selectedLocationId
@@ -171,14 +176,12 @@ const Index = () => {
 
               <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4 mt-4">
                 <MetricCard
-                  title={isSingleDay ? "Revenue (gross)" : "Revenue (gross, period)"}
-                  value={overviewLoading ? "..." : overviewError ? "Not loaded" : overview?.hasRevenueData ? formatCurrency(overview.revenueToday) : "—"}
+                  title={isSingleDay ? "Sales (gross)" : "Sales (gross, period)"}
+                  value={opsQuery.isLoading ? "..." : opsQuery.isError ? "Not loaded" : ops?.gross != null ? grossText(ops) : "—"}
                   change={
-                    overview?.ordersToday != null
-                      ? `${overview.ordersToday} orders${overview.revenueNet != null ? ` · net ${formatCurrency(overview.revenueNet)}` : ""}`
-                      : overview?.revenueToday
-                        ? "Orders: —"
-                        : "No sales yet"
+                    !ops ? "Each location-day counted once"
+                      : ops.gross == null ? (ops.pendingDays > 0 && ops.missingDays === 0 ? "Not in yet" : "No sales figure — unknown, not €0")
+                      : `${coverageText(ops)}${ops.postedGross != null ? ` · posted ${formatCurrency(ops.postedGross)}` : " · nothing posted"}`
                   }
                   changeType="neutral"
                   icon={Euro}
@@ -186,11 +189,10 @@ const Index = () => {
                 />
                 <MetricCard
                   title={isSingleDay ? "Orders" : "Orders (period)"}
-                  value={overviewLoading ? "..." : overviewError ? "Not loaded" : overview?.ordersToday != null ? String(overview.ordersToday) : "—"}
+                  value={opsQuery.isLoading ? "..." : opsQuery.isError ? "Not loaded" : ops?.orders != null ? String(ops.orders) : "—"}
                   change={
-                    overview?.aovToday != null
-                      ? `AOV ${formatCurrency(overview.aovToday)}`
-                      : "AOV —"
+                    !ops || ops.aov == null ? "Average order not known"
+                      : `Avg order ${aovText(ops)}${ops.aovPartial ? ` · ${ops.aovDays} of ${ops.grossDays} days` : ""}`
                   }
                   changeType="neutral"
                   icon={ShoppingBag}
@@ -208,8 +210,8 @@ const Index = () => {
                   change={
                     overview?.hasLabourToday
                       ? (overview.labourTodayPct !== null
-                        ? `${overview.labourTodayPct.toFixed(1)}% of revenue`
-                        : "No revenue yet")
+                        ? `${overview.labourTodayPct.toFixed(1)}% of posted revenue`
+                        : "No posted revenue yet")
                       : "Log attendance"
                   }
                   changeType="neutral"
@@ -225,6 +227,19 @@ const Index = () => {
                   delay={300}
                 />
               </div>
+
+              {ops && (ops.conflictDays > 0 || ops.missingDays > 0 || ops.provisionalDays > 0) && (
+                <p className="mt-3 text-xs text-muted-foreground">
+                  {[
+                    ops.provisionalDays > 0 ? `${ops.provisionalDays} location-day${ops.provisionalDays === 1 ? "" : "s"} use provisional Captiva figures (not approved, not in profit)` : null,
+                    ops.conflictDays > 0 ? `${ops.conflictDays} differ from the posted figure` : null,
+                    ops.missingDays > 0 ? `${ops.missingDays} have no sales figure` : null,
+                  ].filter(Boolean).join(" · ")}.{" "}
+                  <button type="button" className="text-primary underline" onClick={() => navigate(`/sales?salesFilter=${ops.conflictDays > 0 ? "conflict" : ops.missingDays > 0 ? "missing" : "provisional"}`)}>
+                    Review in Sales
+                  </button>
+                </p>
+              )}
 
               <div className="grid grid-cols-1 xl:grid-cols-3 gap-6 mt-6">
                 <div className="xl:col-span-2 space-y-6">
@@ -251,10 +266,19 @@ const Index = () => {
                               ? "..."
                               : locationRevenueError
                                 ? "Not loaded"
-                                : locationRevenue?.[location.id] != null
-                                  ? formatCurrency(locationRevenue[location.id])
+                                : opsByLocation.get(location.id)?.gross != null
+                                  ? grossText(opsByLocation.get(location.id))
                                   : "—"
                           }
+                          revenueNote={(() => {
+                            const l = opsByLocation.get(location.id);
+                            if (!l) return undefined;
+                            return [
+                              l.provisionalDays ? `${l.provisionalDays} provisional` : null,
+                              l.conflictDays ? `${l.conflictDays} to review` : null,
+                              l.missingDays ? `${l.missingDays} missing` : null,
+                            ].filter(Boolean).join(" · ") || undefined;
+                          })()}
                           staff={staff.filter(s => s.location_id === location.id && s.status === "active").length}
                           waitTime="--"
                           delay={index * 100 + 200}

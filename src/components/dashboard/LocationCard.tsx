@@ -6,6 +6,8 @@ interface LocationCardProps {
   address: string;
   status: "open" | "closed" | "busy";
   revenue: string;
+  /** Short coverage note under the sales figure (e.g. provisional or missing days). */
+  revenueNote?: string;
   staff: number;
   waitTime: string;
   delay?: number;
@@ -16,6 +18,7 @@ export function LocationCard({
   address, 
   status, 
   revenue, 
+  revenueNote,
   staff, 
   waitTime,
   delay = 0 
@@ -57,9 +60,10 @@ export function LocationCard({
         <div className="space-y-1">
           <div className="flex items-center gap-1.5 text-muted-foreground">
             <TrendingUp className="h-3.5 w-3.5" />
-            <span className="text-xs">Revenue</span>
+            <span className="text-xs">Sales</span>
           </div>
           <p className="font-semibold text-primary">{revenue}</p>
+          {revenueNote && <p className="text-[10px] leading-tight text-muted-foreground">{revenueNote}</p>}
         </div>
         <div className="space-y-1">
           <div className="flex items-center gap-1.5 text-muted-foreground">
