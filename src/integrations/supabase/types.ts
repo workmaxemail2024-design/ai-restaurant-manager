@@ -1264,6 +1264,7 @@ export type Database = {
           received_at: string
           request_id: string
           source_id: string
+          verified_split: Json | null
         }
         ComputedFields: never
         Insert: {
@@ -1271,12 +1272,14 @@ export type Database = {
           received_at?: string
           request_id: string
           source_id: string
+          verified_split?: Json | null
         }
         Update: {
           breakdown?: NonNullable<Json>
           received_at?: string
           request_id?: string
           source_id?: string
+          verified_split?: Json | null
         }
         Relationships: [
           {
