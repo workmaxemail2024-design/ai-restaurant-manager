@@ -38,6 +38,8 @@ export interface SoldProduct {
   classification: ProductClass; rankable: boolean; channel: SourceChannel; observationType?: string;
   /** dish_drink = default view; kitchen_note = free-text instruction / modifier; adjustment = void/refund; other = unclassified. */
   category: ProductCategory; gross: number | null; discount: number | null;
+  /** Known linked posted-line subtotal, even when other units are unpriced. */
+  knownGross?: number | null; pricedQuantity?: number; unpricedRows?: number;
 }
 export type ProductCategory = "dish_drink" | "kitchen_note" | "adjustment" | "other";
 /** Distinct descriptions on one product ID at which it is treated as a generic free-text slot. */
@@ -101,6 +103,9 @@ export function buildProductsSold(input: {
     products.set(key, { key, locationId: loc, productId: id, name, source, classification, category,
       rankable: category === "dish_drink" && quantity != null && quantity > 0 && qty != null && (previous?.rankable ?? true),
       observationType: type, channel: "Unknown", quantity,
+      knownGross: gross != null && Number.isFinite(gross) ? (previous?.knownGross ?? 0) + gross : previous?.knownGross ?? null,
+      pricedQuantity: (previous?.pricedQuantity ?? 0) + (gross != null && Number.isFinite(gross) && qty != null ? qty : 0),
+      unpricedRows: (previous?.unpricedRows ?? 0) + (gross == null || !Number.isFinite(gross) || qty == null ? 1 : 0),
       gross: previous ? sumNullable(previous.gross, gross) : gross,
       discount: previous ? sumNullable(previous.discount, discount) : discount });
   }
@@ -145,11 +150,31 @@ export function shiftTradingDay(day: string, delta: number): string {
   return d.toISOString().slice(0, 10);
 }
 export type RankingKind = "food" | "drinks" | "both";
+export type RankingMetric = "units" | "revenue";
 export function isDrinkClass(c: ProductClass) { return c === "drink_alcoholic" || c === "drink_non_alcoholic"; }
+/** Period ranking only: join posted/provisional representations of an exact product.
+ * Ambiguous multiple journal record types remain separate, as in the source detail. */
+export function rankingProducts(products: SoldProduct[], kind: RankingKind): SoldProduct[] {
+  const groups = new Map<string, SoldProduct[]>();
+  for (const p of products.filter(p => p.rankable && p.quantity != null &&
+    (kind === "both" || (kind === "drinks" ? isDrinkClass(p.classification) : !isDrinkClass(p.classification))))) {
+    const key = JSON.stringify([p.locationId, p.productId, normalizeDescription(p.name)]);
+    groups.set(key, [...(groups.get(key) ?? []), p]);
+  }
+  return [...groups.values()].flatMap(rows => {
+    if (new Set(rows.filter(p => p.source !== "Posted").map(p => p.observationType)).size > 1) return rows;
+    return [rows.reduce((a, b) => ({ ...a, quantity: a.quantity! + b.quantity!,
+      source: a.source === "Posted" && b.source === "Posted" ? "Posted" : "Provisional journal",
+      knownGross: a.knownGross == null && b.knownGross == null ? null : (a.knownGross ?? 0) + (b.knownGross ?? 0),
+      pricedQuantity: (a.pricedQuantity ?? 0) + (b.pricedQuantity ?? 0),
+      unpricedRows: (a.unpricedRows ?? 0) + (b.unpricedRows ?? 0),
+    }))];
+  });
+}
 /** Top/bottom dish & drink rankings by known positive quantity; notes, voids and unknown quantities never rank. */
-export function rankProducts(products: SoldProduct[], kind: RankingKind, direction: "top" | "bottom", limit = 10): SoldProduct[] {
-  return products.filter(p => p.rankable && p.quantity != null &&
-    (kind === "both" || (kind === "drinks" ? isDrinkClass(p.classification) : !isDrinkClass(p.classification))))
-    .sort((a, b) => (direction === "top" ? b.quantity! - a.quantity! : a.quantity! - b.quantity!) || a.name.localeCompare(b.name))
+export function rankProducts(products: SoldProduct[], kind: RankingKind, direction: "top" | "bottom", limit = 10, metric: RankingMetric = "units"): SoldProduct[] {
+  const value = (p: SoldProduct) => metric === "units" ? p.quantity! : p.knownGross!;
+  return rankingProducts(products, kind).filter(p => metric !== "revenue" || p.knownGross != null)
+    .sort((a, b) => (direction === "top" ? value(b) - value(a) : value(a) - value(b)) || a.name.localeCompare(b.name) || a.key.localeCompare(b.key))
     .slice(0, limit);
 }

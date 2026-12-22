@@ -119,3 +119,34 @@ describe("trading day selection", () => {
     expect(rankProducts(ps, "both", "bottom").map(p => p.name)).toEqual(["Pizza", "Beer"]);
   });
 });
+
+describe("posted product revenue ranking", () => {
+  const sale = (id: string, productId: string, quantity: number, gross: number | null, extra = {}) => ({ id, productId, dish_id: productId, location_id: "rudys", sale_date: "2026-11-25", source: "captiva_xls", name: "Pizza", department: "Pizza", quantity, gross, ...extra });
+  test("mixed period joins exact ID and name once, keeps priced subtotal and units", () => {
+    const r = build({ end: "2026-11-26", snapshots: [snapshot("next", "rudys", "2026-11-26")], observations: [{ ...observation("item", "next", "rudys", 8), description: "Pizza", trading_date: "2026-11-26" }], posted: [sale("a", "item", 2, 30), sale("b", "item", 1, null)] });
+    const before = JSON.stringify(r);
+    const ranked = rankProducts(r.products, "both", "top", 10, "revenue");
+    expect(ranked).toHaveLength(1);
+    expect(ranked[0]).toMatchObject({ quantity: 11, knownGross: 30, pricedQuantity: 2, unpricedRows: 2 });
+    expect(r.revenue.postedGross).toBeNull(); expect(JSON.stringify(r)).toBe(before);
+  });
+  test("unknown excluded, genuine zero ranks, filters independent and bottom uses full set", () => {
+    const r = build({ posted: [sale("a", "a", 40, null), sale("b", "b", 5, 0), sale("c", "c", 1, 90), sale("d", "d", 2, 20, { name: "Beer", department: "Beer" })] });
+    expect(rankProducts(r.products, "both", "top", 2, "units").map(p => p.productId)).toEqual(["a", "b"]);
+    expect(rankProducts(r.products, "both", "top", 2, "revenue").map(p => p.productId)).toEqual(["c", "d"]);
+    expect(rankProducts(r.products, "both", "bottom", 2, "revenue").map(p => p.productId)).toEqual(["b", "d"]);
+    expect(rankProducts(r.products, "food", "top", 10, "revenue").map(p => p.productId)).toEqual(["c", "b"]);
+    expect(rankProducts(r.products, "drinks", "top", 10, "revenue").map(p => p.productId)).toEqual(["d"]);
+  });
+  test("distinct IDs, locations and journal types never combined; priority preserved", () => {
+    const r = build({ posted: [sale("a", "a", 1, 10), sale("api", "a", 100, 999, { source: "captiva" }), sale("b", "b", 2, 20), sale("m", "a", 3, 30, { location_id: "max" })] });
+    expect(rankProducts(r.products, "both", "top", 10, "revenue").map(p => p.knownGross)).toEqual([30, 20, 10]);
+    const journal = build({ observations: [observation("a"), observation("a", "new", "rudys", 7, "cookbook")] });
+    expect(rankProducts(journal.products, "both", "top")).toHaveLength(2);
+    expect(rankProducts(journal.products, "both", "top", 10, "revenue")).toEqual([]);
+  });
+  test("exclusions and date/location scope still apply to revenue", () => {
+    const r = build({ locationIds: ["rudys"], posted: [sale("v", "v", -1, 50), sale("m", "m", 1, 60, { name: "NO BUN" }), sale("other", "x", 3, 100, { location_id: "max" }), sale("old", "o", 1, 99, { sale_date: "2026-11-24" }), sale("ok", "ok", 2, 12)] });
+    expect(rankProducts(r.products, "both", "top", 10, "revenue").map(p => p.productId)).toEqual(["ok"]);
+  });
+});
