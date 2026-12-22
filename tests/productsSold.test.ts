@@ -150,3 +150,58 @@ describe("posted product revenue ranking", () => {
     expect(rankProducts(r.products, "both", "top", 10, "revenue").map(p => p.productId)).toEqual(["ok"]);
   });
 });
+
+describe("ranking-only daily gross guard", () => {
+  const line = (id: string, gross: number | null, extra = {}) => ({ id, productId: "item", dish_id: "item", location_id: "rudys", sale_date: "2026-11-25", source: "captiva_xls", name: "Pizza", department: "Pizza", quantity: 2, gross, ...extra });
+  test("mismatch withholds only ranking money, keeps units/source/gross and suppression", () => {
+    const posted = [line("a", 24)];
+    const before = JSON.stringify(posted);
+    const r = build({ snapshots: [{ ...snapshot(), official_gross: 20 }], posted });
+    expect(r.rankingMismatches).toEqual([{ locationId: "rudys", date: "2026-11-25", postedCents: 2400, officialCents: 2000 }]);
+    expect(r.products).toHaveLength(1);
+    expect(r.products[0]).toMatchObject({ quantity: 2, source: "Posted", gross: 24, knownGross: null, pricedQuantity: 0, rankingWithheld: true });
+    expect(r.revenue).toMatchObject({ postedGross: 24, difference: -4 });
+    expect(r.suppressedDays).toBe(1); expect(r.observationDays).toBe(0);
+    expect(rankProducts(r.products, "both", "top", 10, "revenue")).toEqual([]);
+    expect(rankProducts(r.products, "both", "top")[0].quantity).toBe(2);
+    expect(JSON.stringify(posted)).toBe(before);
+  });
+  test("all POS lines including excluded notes and adjustments contribute; source dedupe first", () => {
+    const posted = [line("a", 20), line("note", 3, { productId: "note", name: "NO BUN" }), line("adjustment", -2, { productId: "adjustment", quantity: -1 }), line("api", 999, { source: "captiva" }), line("manual", 50, { source: "manual", productId: "manual" })];
+    const r = build({ snapshots: [{ ...snapshot(), official_gross: 21 }], posted });
+    expect(r.rankingMismatches).toEqual([]);
+    expect(r.products.find(p => p.productId === "item")).toMatchObject({ knownGross: 20, pricedQuantity: 2, rankingWithheld: false });
+    const mismatch = build({ snapshots: [{ ...snapshot(), official_gross: 20 }], posted });
+    expect(mismatch.rankingMismatches[0].postedCents).toBe(2100);
+    expect(mismatch.products.find(p => p.productId === "manual")?.knownGross).toBe(50);
+  });
+  test("mixed days keep only matching day money and priced units for same product", () => {
+    const r = build({ end: "2026-11-26", observations: [], snapshots: [{ ...snapshot(), official_gross: 10 }, { ...snapshot("next", "rudys", "2026-11-26"), official_gross: 30 }], posted: [line("bad", 20), line("good", 30, { sale_date: "2026-11-26", quantity: 3 })] });
+    expect(r.rankingMismatches).toHaveLength(1);
+    expect(r.products[0]).toMatchObject({ quantity: 5, gross: 50, source: "Posted", knownGross: 30, pricedQuantity: 3, unpricedRows: 1, rankingWithheld: true });
+    expect(r.revenue.postedGross).toBe(50);
+    expect(rankProducts(r.products, "both", "top", 10, "revenue")[0].knownGross).toBe(30);
+  });
+  test("independent locations and latest snapshot, not period netting", () => {
+    const r = build({ observations: [], snapshots: [{ ...snapshot("old", "rudys", "2026-11-25", "2026-11-25T01:00:00Z"), official_gross: 20 }, { ...snapshot(), official_gross: 10 }, { ...snapshot("max", "max"), official_gross: 30 }], posted: [line("r", 20), line("m", 20, { location_id: "max" })] });
+    expect(r.rankingMismatches.map(d => [d.locationId, d.officialCents])).toEqual([["max", 3000], ["rudys", 1000]]);
+    expect(r.products.every(p => p.knownGross == null && p.rankingWithheld)).toBe(true);
+    expect(r.revenue.difference).toBe(0);
+    const independent = build({ observations: [], snapshots: [{ ...snapshot(), official_gross: 10 }, { ...snapshot("max", "max"), official_gross: 20 }], posted: [line("r", 20), line("m", 20, { location_id: "max" })] });
+    expect(independent.rankingMismatches.map(d => d.locationId)).toEqual(["rudys"]);
+    expect(independent.products.find(p => p.locationId === "max")).toMatchObject({ knownGross: 20, pricedQuantity: 2, rankingWithheld: false });
+  });
+  test("cent equality and genuine zero retained; unavailable comparison does not infer mismatch", () => {
+    const matching = build({ snapshots: [{ ...snapshot(), official_gross: 0.3 }], posted: [line("a", 0.1), line("b", 0.2)] });
+    expect(matching.rankingMismatches).toEqual([]); expect(matching.products[0].pricedQuantity).toBe(4);
+    expect(build({ snapshots: [{ ...snapshot(), official_gross: 0.31 }], posted: [line("a", 0.1), line("b", 0.2)] }).rankingMismatches[0]).toMatchObject({ postedCents: 30, officialCents: 31 });
+    const zero = build({ snapshots: [{ ...snapshot(), official_gross: 0 }], posted: [line("z", 0)] });
+    expect(rankProducts(zero.products, "both", "top", 10, "revenue")[0].knownGross).toBe(0);
+    for (const snapshots of [[], [snapshot()], [{ ...snapshot(), official_gross: NaN }]]) {
+      const r = build({ snapshots, posted: [line("a", 20)] });
+      expect(r.rankingMismatches).toEqual([]); expect(r.products[0].knownGross).toBe(20);
+    }
+    const partial = build({ snapshots: [{ ...snapshot(), official_gross: 10 }], posted: [line("a", 20), line("unknown", null)] });
+    expect(partial.rankingMismatches).toEqual([]); expect(partial.products[0].knownGross).toBe(20);
+  });
+});

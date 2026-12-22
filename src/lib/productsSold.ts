@@ -40,6 +40,8 @@ export interface SoldProduct {
   category: ProductCategory; gross: number | null; discount: number | null;
   /** Known linked posted-line subtotal, even when other units are unpriced. */
   knownGross?: number | null; pricedQuantity?: number; unpricedRows?: number;
+  /** Ranking-only caution; does not change posted source or original gross. */
+  rankingWithheld?: boolean;
 }
 export type ProductCategory = "dish_drink" | "kitchen_note" | "adjustment" | "other";
 /** Distinct descriptions on one product ID at which it is treated as a generic free-text slot. */
@@ -73,6 +75,24 @@ export function buildProductsSold(input: {
   const sourceIds = new Set(snapshots.map(s => s.id));
   const posted = dedupePosSales(input.posted.filter(p => inScope(p.location_id, p.sale_date)));
   const postedDays = new Set(posted.filter(p => isPosSource(p.source)).map(p => `${p.location_id}|${p.sale_date}`));
+  // Compare ALL deduped POS lines, including excluded products, before categorisation.
+  // Missing amounts cannot establish a mismatch. Never change the original line gross.
+  const posDayLines = new Map<string, PostedProduct[]>();
+  for (const p of posted.filter(p => isPosSource(p.source))) {
+    const key = `${p.location_id}|${p.sale_date}`;
+    posDayLines.set(key, [...(posDayLines.get(key) ?? []), p]);
+  }
+  const rankingMismatches: Array<{ locationId: string; date: string; postedCents: number; officialCents: number }> = [];
+  for (const s of snapshots) {
+    const lines = posDayLines.get(`${s.location_id}|${s.trading_date}`);
+    if (!lines?.length || s.official_gross == null || !Number.isFinite(Number(s.official_gross)) ||
+      !lines.every(p => p.gross != null && Number.isFinite(p.gross))) continue;
+    const postedCents = lines.reduce((sum, p) => sum + Math.round(p.gross! * 100), 0);
+    const officialCents = Math.round(Number(s.official_gross) * 100);
+    if (postedCents !== officialCents) rankingMismatches.push({ locationId: s.location_id, date: s.trading_date, postedCents, officialCents });
+  }
+  rankingMismatches.sort((a, b) => a.date.localeCompare(b.date) || a.locationId.localeCompare(b.locationId));
+  const withheldDays = new Set(rankingMismatches.map(day => `${day.locationId}|${day.date}`));
   const observations = input.observations.filter(o => o.restaurant_id === input.restaurantId &&
     inScope(o.location_id, o.trading_date) && sourceIds.has(o.source_id) &&
     !postedDays.has(`${o.location_id}|${o.trading_date}`));
@@ -86,7 +106,7 @@ export function buildProductsSold(input: {
   const genericIds = new Set([...descByIdLoc].filter(([, d]) => d.size >= GENERIC_ID_DESCRIPTION_THRESHOLD).map(([k]) => k));
   const products = new Map<string, SoldProduct>();
   const sumNullable = (a: number | null | undefined, b: number | null | undefined) => a == null || b == null ? null : a + b;
-  function add(loc: string, id: string, name: string, qty: number | null, source: SoldProduct["source"], type?: string, department?: string | null, gross: number | null = null, discount: number | null = null) {
+  function add(loc: string, id: string, name: string, qty: number | null, source: SoldProduct["source"], type?: string, department?: string | null, gross: number | null = null, discount: number | null = null, withheld = false) {
     const generic = genericIds.has(`${loc}|${id}`);
     const canonical = generic ? undefined : input.catalogue.find(c => c.location_id === loc && c.external_item_id === id);
     const classification = resolveProductClass({ name, department: canonical?.department ?? department,
@@ -103,13 +123,15 @@ export function buildProductsSold(input: {
     products.set(key, { key, locationId: loc, productId: id, name, source, classification, category,
       rankable: category === "dish_drink" && quantity != null && quantity > 0 && qty != null && (previous?.rankable ?? true),
       observationType: type, channel: "Unknown", quantity,
-      knownGross: gross != null && Number.isFinite(gross) ? (previous?.knownGross ?? 0) + gross : previous?.knownGross ?? null,
-      pricedQuantity: (previous?.pricedQuantity ?? 0) + (gross != null && Number.isFinite(gross) && qty != null ? qty : 0),
-      unpricedRows: (previous?.unpricedRows ?? 0) + (gross == null || !Number.isFinite(gross) || qty == null ? 1 : 0),
+      knownGross: !withheld && gross != null && Number.isFinite(gross) ? (previous?.knownGross ?? 0) + gross : previous?.knownGross ?? null,
+      pricedQuantity: (previous?.pricedQuantity ?? 0) + (!withheld && gross != null && Number.isFinite(gross) && qty != null ? qty : 0),
+      unpricedRows: (previous?.unpricedRows ?? 0) + (withheld || gross == null || !Number.isFinite(gross) || qty == null ? 1 : 0),
+      rankingWithheld: withheld || previous?.rankingWithheld || false,
       gross: previous ? sumNullable(previous.gross, gross) : gross,
       discount: previous ? sumNullable(previous.discount, discount) : discount });
   }
-  for (const p of posted) add(p.location_id, p.productId ?? p.dish_id, p.name, p.quantity, "Posted", undefined, p.department, p.gross ?? null, p.discount ?? null);
+  for (const p of posted) add(p.location_id, p.productId ?? p.dish_id, p.name, p.quantity, "Posted", undefined, p.department, p.gross ?? null, p.discount ?? null,
+    isPosSource(p.source) && withheldDays.has(`${p.location_id}|${p.sale_date}`));
   // Journal raw values are never revenue: provisional rows always carry unknown gross.
   for (const o of observations) add(o.location_id, o.product_id, o.description ?? o.product_id, o.quantity, "Provisional journal", o.product_type);
   // Revenue reconciliation only where posted line amounts exist for every posted row.
@@ -122,7 +144,7 @@ export function buildProductsSold(input: {
   const revenue = { postedGross, postedDiscounts, officialGrossPostedDays,
     difference: postedGross != null && officialGrossPostedDays != null ? Math.round((officialGrossPostedDays - postedGross) * 100) / 100 : null };
   const receivedDates = [...new Set([...snapshots.map(s => s.trading_date), ...posted.map(p => p.sale_date)])].sort();
-  return { products: [...products.values()], snapshots, revenue, receivedDates, observationDays: new Set(observations.map(o => `${o.location_id}|${o.trading_date}`)).size,
+  return { products: [...products.values()], snapshots, revenue, receivedDates, rankingMismatches, observationDays: new Set(observations.map(o => `${o.location_id}|${o.trading_date}`)).size,
     postedDays: new Set(posted.map(p => `${p.location_id}|${p.sale_date}`)).size,
     suppressedDays: snapshots.filter(s => postedDays.has(`${s.location_id}|${s.trading_date}`)).length };
 }
@@ -168,6 +190,7 @@ export function rankingProducts(products: SoldProduct[], kind: RankingKind): Sol
       knownGross: a.knownGross == null && b.knownGross == null ? null : (a.knownGross ?? 0) + (b.knownGross ?? 0),
       pricedQuantity: (a.pricedQuantity ?? 0) + (b.pricedQuantity ?? 0),
       unpricedRows: (a.unpricedRows ?? 0) + (b.unpricedRows ?? 0),
+      rankingWithheld: a.rankingWithheld || b.rankingWithheld || false,
     }))];
   });
 }
