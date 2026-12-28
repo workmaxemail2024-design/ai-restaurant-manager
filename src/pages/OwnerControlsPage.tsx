@@ -6,6 +6,7 @@ import { DateRangeSelector } from "@/components/DateRangeSelector";
 import { Button } from "@/components/ui/button";
 import { OwnerControlsView, type OwnerView } from "@/components/reports/owner/OwnerControlsView";
 import { CashSheets } from "@/components/reports/owner/CashSheets";
+import { CaptivaSyncPanel } from "@/components/reports/owner/CaptivaSyncPanel";
 import { DailyChecks } from "@/components/reports/owner/DailyChecks";
 import { loadDailyChecks } from "@/components/reports/owner/loadDailyChecks";
 import { CHECK_FILTERS, buildDailyChecks, buildLateChanges, snapshotHistory, type CheckFilter } from "@/lib/dailyChecks";
@@ -99,6 +100,7 @@ export default function OwnerControlsPage() {
     <div className="flex flex-wrap items-center gap-2">
       {focus && focusDate ? <span className="text-sm">Showing the linked event's day only.</span> : <DateRangeSelector weekStartsOn={1} />}
     </div>
+    {!focus && rid && <CaptivaSyncPanel restaurantId={rid} locationId={selectedLocationId ?? null} scopeIds={scopeIds} locations={locations} start={range.startDate} end={range.endDate} onView={(v) => setParam({ view: v })} />}
     {view !== "cash" && q.isLoading && <p role="status" className="text-sm">Loading payment detail{progress[1] ? ` — ${progress[0]} of ${progress[1]} days` : ""}…</p>}
     {view !== "cash" && q.isError && <div role="alert" className="space-y-2 rounded-lg border border-destructive p-3 text-sm"><p>Payment detail could not be loaded, so nothing is shown rather than zeros.</p><Button variant="outline" className="min-h-11" onClick={() => q.refetch()}>Try again</Button></div>}
     {(q.data || view === "cash") && <OwnerControlsView key={`${start}|${end}|${selectedLocationId ?? "all"}`}
