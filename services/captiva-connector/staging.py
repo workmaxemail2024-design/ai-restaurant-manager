@@ -156,11 +156,12 @@ def classify_event(code, desc):
 
 def summarize_events(root, filename):
     events = []
-    identifiers_seen = set()
+    identifiers_seen = {}
+    shared_cross_order_events = 0
     possible_without_identity = 0
     history_attributes = set()
     order_attributes = set()
-    for order in root.findall("./orders/order"):
+    for order_index, order in enumerate(root.findall("./orders/order")):
         order_attributes.update(order.attrib)
         order_header = order.find("./header")
         if order_header is not None:
@@ -191,8 +192,16 @@ def summarize_events(root, filename):
                 continue
             fingerprint = sha256({"journal_filename": filename, "native": native})
             if fingerprint in identifiers_seen:
+                prior_order_index, prior_attributes = identifiers_seen[fingerprint]
+                # Captiva can repeat precisely the same historical event in
+                # multiple orders (including one void and one standard order).
+                # One physical history event must not inflate refund/void counts.
+                # Keep same-order repeats and conflicting attributes fail-closed.
+                if prior_order_index != order_index and prior_attributes == event.attrib:
+                    shared_cross_order_events += 1
+                    continue
                 raise ValueError("Duplicate native exception identifiers in journal")
-            identifiers_seen.add(fingerprint)
+            identifiers_seen[fingerprint] = (order_index, dict(event.attrib))
             raw_amount = event.get("val")
             amount = euros(raw_amount) if raw_amount not in (None, "") else None
             removed = re.search(r"Removing\s+(\d+)\s+items",
@@ -218,6 +227,7 @@ def summarize_events(root, filename):
     return {
         "events": events,
         "unidentified_exception_count": possible_without_identity,
+        "shared_cross_order_event_count": shared_cross_order_events,
         "history_attribute_names": sorted(history_attributes),
         "order_attribute_names": sorted(order_attributes),
     }
@@ -341,6 +351,7 @@ def build_envelope(credentials, store_id, day):
         extracted = summarize_events(root, filename)
         event_identity = {
             "unidentified_exception_count": extracted["unidentified_exception_count"],
+            "shared_cross_order_event_count": extracted["shared_cross_order_event_count"],
             "history_attribute_names": extracted["history_attribute_names"],
             "order_attribute_names": extracted["order_attribute_names"],
         }
