@@ -63,6 +63,35 @@ class TestStaging(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "Duplicate native"):
             summarize_events(ET.fromstring(xml), "jnl_01sep2026_01584_example.xml")
 
+    def test_identical_cross_order_history_is_counted_once(self):
+        xml = """<report><orders>
+          <order><header ordnum="145" orderstatus="VOID"/>
+            <history><histdata code="REFUND" id="27" systemid="3"
+              date="13 Feb 2026" time="21:55:25" val="30.00"/></history>
+          </order>
+          <order><header ordnum="119" orderstatus="std"/>
+            <payments><payment status="refund" value="30.00"/></payments>
+            <history><histdata code="REFUND" id="27" systemid="3"
+              date="13 Feb 2026" time="21:55:25" val="30.00"/></history>
+          </order></orders></report>"""
+        root = ET.fromstring(xml)
+        result = summarize_events(root, "jnl_13feb2026_02136.xml")
+        self.assertEqual(len(result["events"]), 1)
+        self.assertEqual(result["shared_cross_order_event_count"], 1)
+        # Payment-ledger rows are independent of shared history events.
+        from staging import summarize_payments
+        self.assertEqual(summarize_payments(root)["journal_refund_payments"], "30.00")
+
+    def test_cross_order_same_native_id_different_attributes_fails_closed(self):
+        xml = """<report><orders>
+          <order><history><histdata code="REFUND" id="27" systemid="3"
+            date="13 Feb 2026" time="21:55:25" val="30.00"/></history></order>
+          <order><history><histdata code="REFUND" id="27" systemid="3"
+            date="13 Feb 2026" time="21:55:25" val="50.00"/></history></order>
+          </orders></report>"""
+        with self.assertRaisesRegex(ValueError, "Duplicate native"):
+            summarize_events(ET.fromstring(xml), "jnl_13feb2026_02136.xml")
+
     def test_product_values_are_not_reported_as_revenue(self):
         x = summarize_products(ET.fromstring(JOURNAL))
         self.assertEqual(x[0]["raw_value_not_revenue"], "25.50")
