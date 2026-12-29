@@ -6,6 +6,7 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { usePersistentState } from "@/hooks/usePersistentState";
 import { formatOrdinalDate, formatOrdinalRange } from "@/lib/ordinalDate";
 import { dedupeExceptionEvents, voidDayStatus, VOID_STATUS_LABEL } from "@/lib/voidCalendar";
+import { summariseVoids } from "@/lib/voidSummary";
 import { cn } from "@/lib/utils";
 import { EventMonthCalendar, EventRegisterControls } from "@/components/reports/EventRegisterCalendar";
 import { useRestaurant } from "@/contexts/RestaurantContext";
@@ -140,6 +141,33 @@ async function attachReviews(rows: Event[]): Promise<Reviewed[]> {
   return rows.map((e) => ({ ...e, review_status: map.get(e.id)?.review_status ?? null, resolution: map.get(e.id)?.resolution ?? null }));
 }
 
+function VoidSummaryCards({ events, scopeLabel, coverageNote }: { events: Reviewed[]; scopeLabel: string; coverageNote: string }) {
+  const summary = summariseVoids(events);
+  const amount = summary.amountCents == null ? (summary.eventCount ? "Unavailable" : "—") : formatCurrency(summary.amountCents / 100);
+  const amountNote = summary.eventCount === 0
+    ? "No void events in this scope."
+    : summary.missingAmountCount > 0
+      ? `${summary.missingAmountCount} void event${summary.missingAmountCount === 1 ? "" : "s"} without an amount; excluded from the total.`
+      : "Recorded original amounts only.";
+
+  return <div className="space-y-2" aria-label="Void summary" aria-live="polite">
+    <p className="text-xs text-muted-foreground">{scopeLabel}</p>
+    <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+      <div className="rounded-lg border bg-card p-4">
+        <p className="text-sm font-medium">Total Voids</p>
+        <p className="mt-1 text-2xl font-semibold">{summary.eventCount}</p>
+        <p className="text-xs text-muted-foreground">Deduplicated imported VOID events</p>
+      </div>
+      <div className="rounded-lg border bg-card p-4">
+        <p className="text-sm font-medium">Total Recorded Void Amount <span className="text-xs font-normal text-muted-foreground">(not financial loss)</span></p>
+        <p className="mt-1 text-2xl font-semibold">{amount}</p>
+        <p className="text-xs text-muted-foreground">{amountNote}</p>
+      </div>
+    </div>
+    <p className="text-xs text-muted-foreground">{coverageNote}</p>
+  </div>;
+}
+
 export function VoidRegister() {
   const { currentRestaurant } = useRestaurant();
   const { selectedLocationId } = useLocation();
@@ -207,6 +235,19 @@ export function VoidRegister() {
     return { ...voidDayStatus({ date, today, locationIds: scopeIds, completeLocationIds: complete, eventStatuses: evs.map(e=>e.review_status) }), evs, complete: complete.size };
   };
   const sel = period==="calendar" && selectedDay.startsWith(month) ? dayInfo(selectedDay) : null;
+  const summaryEvents = period === "calendar"
+    ? calendar.data && !calendar.isLoading && !calendar.isError && sel ? sel.evs : undefined
+    : listQ.data && !listQ.isLoading && !listQ.isError ? listQ.data : undefined;
+  const summaryScope = period === "calendar"
+    ? `Selected day: ${formatOrdinalDate(selectedDay, true)}`
+    : period === "range"
+      ? `Selected range: ${formatOrdinalRange(startDate, endDate)}`
+      : "All recorded dates";
+  const summaryCoverage = period === "calendar"
+    ? sel && scopeIds.length > 0 && sel.complete === scopeIds.length
+      ? "Complete journal received for this day; amounts remain recorded void values, not loss."
+      : "Journal coverage is not confirmed complete for this day; totals may not include every void."
+    : "Recorded imported VOID events only; journal coverage may be incomplete, so missing voids are not counted as zero.";
   const caseList=(rows:Reviewed[])=>rows.map(e=><article key={e.id} className="rounded-lg border">
     <button type="button" className="w-full text-left p-3 min-h-11" aria-expanded={opened===e.id} onClick={()=>setOpened(opened===e.id?null:e.id)}>
       <strong>{formatOrdinalDate(e.trading_date, true)} · {e.source_time_text || "Time unavailable"}</strong> · {locations.find(l=>l.id===e.location_id)?.name || "Location"} · Void recorded by (till login): {e.source_operator || "Not recorded"} · {value(e.original_amount)}
@@ -219,6 +260,8 @@ export function VoidRegister() {
     <h2 className="text-lg font-semibold">Till void register</h2>
     <EventRegisterControls period={period} onPeriodChange={(next)=>{setPeriod(next);setOpened(null);}} rangeControl={<DateRangeSelector weekStartsOn={1} />} />
     <p className="text-sm text-muted-foreground">Checks for imported events every minute while open. Till values alone do not establish a loss.</p>
+
+    {summaryEvents && <VoidSummaryCards events={summaryEvents} scopeLabel={summaryScope} coverageNote={summaryCoverage} />}
 
     {period==="calendar" ? <>
       {calendar.isError ? <p role="alert">Could not load the void calendar. Nothing has changed — it will retry.</p> :
